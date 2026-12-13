@@ -47,8 +47,10 @@ const allItems = () => data.items.concat(S.custom);
 const itemById = id => allItems().find(i => i.id === id);
 
 function best(it, s) {
-  if (s === 'sk') { const v = num(S.sk[it.id] ?? ''); return v > 0 ? {cmp:v, name:'Τιμή που έβαλες'} : null; }
-  const o = it.offers && it.offers[s]; return o && o.length ? o[0] : null;
+  const o = it.offers && it.offers[s];
+  if (o && o.length) return o[0];
+  if (s === 'sk') { const v = num(S.sk[it.id] ?? ''); return v > 0 ? {cmp:v, name:'Τιμή που έβαλες', manual:true} : null; }
+  return null;
 }
 function winner(it, stores) {
   let w = null;
@@ -114,7 +116,7 @@ function card(it) {
   const w = winner(it, stores), u = PER[it.per] || '€', done = inList && S.cart[it.id];
   const rows = ST.filter(s => stores.includes(s.k)).map(s => {
     const win = w && w.s === s.k ? ' win' : '';
-    if (s.k === 'sk') return `<div class="o${win}"><span class="s" style="color:${s.c}">${s.n}</span><span class="p">Τιμή από ράφι/φυλλάδιο (${u})</span><span class="v"><input inputmode="decimal" data-sk="${esc(it.id)}" value="${esc(S.sk[it.id] ?? '')}" aria-label="Τιμή Σκλαβενίτη"></span></div>`;
+    if (s.k === 'sk' && !(it.offers && it.offers.sk && it.offers.sk.length)) return `<div class="o${win}"><span class="s" style="color:${s.c}">${s.n}</span><span class="p">Τιμή από ράφι/φυλλάδιο (${u})</span><span class="v"><input inputmode="decimal" data-sk="${esc(it.id)}" value="${esc(S.sk[it.id] ?? '')}" aria-label="Τιμή Σκλαβενίτη"></span></div>`;
     const b = best(it, s.k);
     if (!b) return `<div class="o"><span class="s" style="color:${s.c}">${s.n}</span><span class="p no">Δεν βρέθηκε online</span><span class="v no">—</span></div>`;
     return `<div class="o${win}"><span class="s" style="color:${s.c}">${s.n}</span><span class="p"><a href="${esc(b.url)}" target="_blank" rel="noopener">${esc(b.name)}</a> · ${eur(b.price)}${b.stale ? ' · παλιά τιμή' : ''}</span><span class="v">${eur(b.cmp)}</span></div>`;
@@ -125,7 +127,7 @@ function card(it) {
   const alert = openAlert === it.id
     ? `<div class="al"><span>Ειδοποίησέ με κάτω από</span><input inputmode="decimal" id="tgt" value="${esc(tg ?? '')}" placeholder="${w ? w.cmp.toFixed(2).replace('.', ',') : ''}"> <span>${u}</span><button class="btn pri" data-tsave="${esc(it.id)}">OK</button>${tg ? `<button class="btn" data-tdel="${esc(it.id)}">Σβήσε</button>` : ''}</div>`
     : tg ? `<div class="al">🔔 Ειδοποίηση κάτω από ${esc(String(tg).replace('.', ','))} ${u}${w && w.cmp <= num(tg) ? ' · <b class="down">Τώρα είναι ' + eur(w.cmp) + '!</b>' : ''}</div>` : '';
-  const alts = ONLINE.filter(s => it.offers && it.offers[s] && it.offers[s].length > 1).map(s => `<li><b>${ST.find(x => x.k === s).n}</b>: ${it.offers[s].slice(1).map(o => `${esc(o.name)} (${eur(o.cmp)})`).join('; ')}</li>`).join('');
+  const alts = ONLINE.concat('sk').filter(s => it.offers && it.offers[s] && it.offers[s].length > 1).map(s => `<li><b>${ST.find(x => x.k === s).n}</b>: ${it.offers[s].slice(1).map(o => `${esc(o.name)} (${eur(o.cmp)})`).join('; ')}</li>`).join('');
   const isCustom = it.id.startsWith('c_');
   return `<article class="it${q ? ' on' : ''}${done ? ' done' : ''}"><div class="hd">
     ${inList ? `<button class="chk" data-cart="${esc(it.id)}" aria-pressed="${!!done}" aria-label="Στο καλάθι">✓</button>` : `<button class="ic" data-fav="${esc(it.id)}" aria-pressed="${S.fav.includes(it.id)}" aria-label="Συχνό προϊόν">${S.fav.includes(it.id) ? '★' : '☆'}</button>`}
@@ -334,8 +336,11 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) star
 // ---------- εκκίνηση ----------
 async function start(quiet) {
   try {
-    [data, hist] = await Promise.all([getJSON('prices.json'), getJSON('history.json').catch(() => null)]);
-    $('upd').textContent = `Τιμές ${data.updated} · ΑΒ, My Market, Lidl online · Σκλαβενίτης χειροκίνητα`;
+    let sk;
+    [data, hist, sk] = await Promise.all([getJSON('prices.json'), getJSON('history.json').catch(() => null), getJSON('sk.json').catch(() => null)]);
+    // Τιμές Σκλαβενίτη: έρχονται χωριστά (τις ανεβάζει ο υπολογιστής κάθε πρωί)
+    if (sk && sk.items) for (const it of data.items) if (sk.items[it.id]) it.offers.sk = sk.items[it.id];
+    $('upd').textContent = `Τιμές ${data.updated} · ΑΒ, My Market, Lidl online · Σκλαβενίτης ${sk && sk.updated ? sk.updated : 'χειροκίνητα'}`;
     if (!quiet) render(); else if (!draft && !openAlert) render();
   } catch(e) {
     $('out').innerHTML = '<p class="empty">Δεν φόρτωσαν οι τιμές. Έλεγξε τη σύνδεση και ξανάνοιξε το app.</p>';
