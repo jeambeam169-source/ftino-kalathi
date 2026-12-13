@@ -310,6 +310,8 @@ document.addEventListener('click', async e => {
     draft = {name, q, per, loading: true, pick: {}}; render();
     if (!isNative) { draft = {...draft, loading: false, error: 'Η αναζήτηση στα sites δουλεύει μόνο μέσα στο app στο κινητό.'}; render(); return; }
     const {out, errs} = await liveSearch(q, per);
+    // τα 8 πιο σχετικά κάθε site, από το φτηνότερο (τιμή σύγκρισης) στο ακριβότερο· χωρίς τιμή σύγκρισης στο τέλος
+    for (const s of ONLINE) out[s] = (out[s] || []).slice(0, 8).sort((a, b) => (a.cmp == null) - (b.cmp == null) || (a.cmp ?? a.price) - (b.cmp ?? b.price));
     const pick = {};
     draft = {...draft, loading: false, results: out, pick}; render();
     if (errs.length) toast('Δεν απάντησε: ' + errs.map(s => ST.find(x => x.k === s).n).join(', '));
