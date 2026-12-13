@@ -28,6 +28,9 @@ jobs:
       - name: Install
         run: npm ci
 
+      - name: Patch background-runner local .aar (newer Android Gradle Plugin refuses it in a library)
+        run: sed -i "s#implementation files('src/main/libs/android-js-engine-release.aar')#compileOnly files('src/main/libs/android-js-engine-release.aar')#" node_modules/@capacitor/background-runner/android/build.gradle
+
       - name: Point the app at this repo's daily prices
         run: sed -i "s#__DATA_URL__#https://raw.githubusercontent.com/${{ github.repository }}/main/data/#" www/config.js
 
