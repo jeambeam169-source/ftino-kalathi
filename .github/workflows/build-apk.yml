@@ -1,0 +1,58 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['data/**', '**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install
+        run: npm ci
+
+      - name: Point the app at this repo's daily prices
+        run: sed -i "s#__DATA_URL__#https://raw.githubusercontent.com/${{ github.repository }}/main/data/#" www/config.js
+
+      - name: Bundle latest prices as offline fallback
+        run: cp data/prices.json data/history.json www/data/
+
+      - name: Sync web code into Android
+        run: npx cap sync android
+
+      - name: Build
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk ../FthinoKalathi.apk
+
+      - name: Publish to the "app" release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view app >/dev/null 2>&1 || gh release create app --title "Φθηνό καλάθι" --notes "Κατέβασε το FthinoKalathi.apk στο κινητό και άνοιξέ το για εγκατάσταση."
+          gh release upload app FthinoKalathi.apk --clobber
+          gh release edit app --notes "Κατέβασε το FthinoKalathi.apk στο κινητό και άνοιξέ το για εγκατάσταση. Έκδοση 1.${{ github.run_number }}."
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FthinoKalathi-apk
+          path: FthinoKalathi.apk

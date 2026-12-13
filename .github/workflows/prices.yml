@@ -1,0 +1,48 @@
+name: Daily prices
+
+on:
+  schedule:
+    - cron: '17 5 * * *'   # ~07:17 ώρα Ελλάδας (χειμώνας)
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: prices
+
+jobs:
+  scrape:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Scrape AB, My Market, Lidl
+        run: python3 scraper/scrape.py /tmp/prices.json
+
+      - name: Sanity check
+        run: |
+          python3 - <<'PY'
+          import json, sys
+          d = json.load(open('/tmp/prices.json', encoding='utf8'))
+          pairs = sum(1 for it in d['items'] for o in it['offers'].values() if o)
+          per = {s: sum(1 for it in d['items'] if it['offers'].get(s)) for s in ('ab', 'mymarket', 'lidl')}
+          print('pairs', pairs, per)
+          if pairs < 80 or not per['ab'] or not per['mymarket']:
+              sys.exit('Too few prices, keeping yesterday\'s data')
+          PY
+
+      - name: Save prices and history
+        run: |
+          cp /tmp/prices.json data/prices.json
+          python3 scraper/history.py data/prices.json data/history.json
+
+      - name: Commit
+        run: |
+          git config user.name "kalathi-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data
+          git diff --cached --quiet || (git commit -m "Τιμές $(date -u +%F)" && git push)

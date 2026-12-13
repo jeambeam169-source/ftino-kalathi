@@ -1,0 +1,346 @@
+{
+// ---------- βασικά ----------
+const ST = [{k:'ab',n:'ΑΒ',c:'var(--ab)'},{k:'mymarket',n:'My Market',c:'var(--mm)'},{k:'lidl',n:'Lidl',c:'var(--li)'},{k:'sk',n:'Σκλαβενίτης',c:'var(--sk)'}];
+const ONLINE = ['ab','mymarket','lidl'];
+const PER = {kg:'€/κιλό',lt:'€/λίτρο','τεμ':'€/τεμ.',wash:'€/μεζούρα',roll:'€/ρολό'};
+const QU = {kg:'κιλά',lt:'λίτρα','τεμ':'τεμ.',wash:'μεζούρες',roll:'ρολά'};
+const STEP = {kg:.5,lt:1,'τεμ':1,wash:10,roll:4};
+const DATA_URL = (window.KALATHI_DATA_URL||'').includes('__') ? '' : window.KALATHI_DATA_URL;
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const eur = v => v.toLocaleString('el-GR',{minimumFractionDigits:2,maximumFractionDigits:v<.1?3:2})+' €';
+const norm = s => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/ς/g,'σ');
+const num = s => { s = String(s).trim(); return s.includes(',') ? parseFloat(s.replace(/\./g,'').replace(',','.')) : parseFloat(s); };
+const load = (k,d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch(e) { return d; } };
+const save = (k,v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch(e) {} };
+const $ = id => document.getElementById(id);
+const isNative = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+const Runner = isNative && window.Capacitor.registerPlugin ? window.Capacitor.registerPlugin('BackgroundRunner') : null;
+
+let data = null, hist = null;
+let S = {
+  list: load('k-list', {}), fav: load('k-fav', []), cart: load('k-cart', {}), sk: load('k-sk', {}),
+  targets: load('k-targets', {}), custom: load('k-custom', []), shop: load('k-shop', 'all'),
+};
+let view = 'all', query = '', openAlert = null, draft = null;
+const persist = () => { for (const k of ['list','fav','cart','sk','targets','custom','shop']) save('k-'+k, S[k]); };
+
+function toast(msg) {
+  const t = $('toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 2600);
+}
+
+// ---------- δεδομένα ----------
+async function getJSON(name) {
+  if (DATA_URL) {
+    try {
+      const r = await fetch(DATA_URL + name + '?t=' + Date.now());
+      if (r.ok) { const j = await r.json(); save('k-cache-'+name, j); return j; }
+    } catch(e) {}
+  }
+  const c = load('k-cache-'+name, null);
+  if (c) return c;
+  const r = await fetch('data/' + name);
+  return r.json();
+}
+
+const allItems = () => data.items.concat(S.custom);
+const itemById = id => allItems().find(i => i.id === id);
+
+function best(it, s) {
+  if (s === 'sk') { const v = num(S.sk[it.id] ?? ''); return v > 0 ? {cmp:v, name:'Τιμή που έβαλες'} : null; }
+  const o = it.offers && it.offers[s]; return o && o.length ? o[0] : null;
+}
+function winner(it, stores) {
+  let w = null;
+  for (const s of stores || ST.map(x => x.k)) { const b = best(it, s); if (b && (!w || b.cmp < w.cmp)) w = {s, cmp:b.cmp, o:b}; }
+  return w;
+}
+
+// ---------- ιστορικό ----------
+function series(id, s) { return hist && hist.items[id] && hist.items[id][s] || null; }
+function bestSeries(id) {
+  if (!hist || !hist.items[id]) return null;
+  return hist.dates.map((_, i) => { let m = null; for (const s of ONLINE) { const v = (series(id, s) || [])[i]; if (v != null && (m == null || v < m)) m = v; } return m; });
+}
+function change(arr, days = 7) {
+  if (!arr) return null;
+  const last = arr.length - 1; if (last < 1 || arr[last] == null) return null;
+  let j = Math.max(0, last - days); while (j < last && arr[j] == null) j++;
+  if (j >= last || !arr[j]) return null;
+  return {from: arr[j], to: arr[last], pct: (arr[last] - arr[j]) / arr[j] * 100, days: last - j};
+}
+function spark(arr) {
+  const pts = (arr || []).map((v, i) => [i, v]).filter(p => p[1] != null);
+  if (pts.length < 2) return '<p class="note">Το ιστορικό γεμίζει μέρα με τη μέρα.</p>';
+  const W = 300, H = 56, xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys) || 1;
+  const X = x => 4 + (x - x0) / ((x1 - x0) || 1) * (W - 8), Y = y => H - 6 - (y - y0) / ((y1 - y0) || 1) * (H - 16);
+  const d = pts.map((p, i) => (i ? 'L' : 'M') + X(p[0]).toFixed(1) + ' ' + Y(p[1]).toFixed(1)).join(' ');
+  return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-label="Πορεία φθηνότερης τιμής"><path d="${d}" fill="none" stroke="var(--top)" stroke-width="2" vector-effect="non-scaling-stroke"/></svg><p class="note">Φθηνότερη τιμή: από ${eur(ys[0])} σε ${eur(ys[ys.length-1])} (${hist.dates[x0]} → ${hist.dates[x1]})</p>`;
+}
+
+// ---------- σύνολα ----------
+function shopStores() { return S.shop === 'all' ? ST.map(s => s.k) : [S.shop]; }
+function totals() {
+  const items = allItems().filter(i => S.list[i.id] > 0);
+  const t = {}; for (const s of ST) t[s.k] = {sum:0, miss:0};
+  let split = 0; const by = {};
+  for (const it of items) {
+    const q = S.list[it.id];
+    for (const s of ST) { const b = best(it, s.k); if (b) t[s.k].sum += b.cmp * q; else t[s.k].miss++; }
+    const w = winner(it); if (w) { split += w.cmp * q; (by[w.s] = by[w.s] || []).push(it.name); }
+  }
+  return {t, n: items.length, split, by};
+}
+function renderSum() {
+  const {t, n, split, by} = totals();
+  $('cnt').textContent = n;
+  const wrap = $('sumwrap');
+  if (!n || view === 'changes' || view === 'mine') { wrap.classList.add('hide'); return; }
+  wrap.classList.remove('hide');
+  const full = ST.filter(s => t[s.k].miss === 0), max = Math.max(...ST.map(s => t[s.k].sum), .01);
+  const bk = full.length ? full.reduce((a, b) => t[a.k].sum <= t[b.k].sum ? a : b).k : null;
+  $('bars').innerHTML = ST.map(s => { const x = t[s.k], has = x.sum > 0;
+    return `<div class="bar${s.k === bk ? ' best' : ''}"><span><span class="dot" style="background:${s.c}"></span>${s.n}</span><div class="t"><div class="f" style="width:${has ? (x.sum / max * 100).toFixed(1) : 0}%;background:${s.c};opacity:${x.miss ? .35 : 1}"></div></div><b>${has ? eur(x.sum) : '—'}</b></div>`; }).join('');
+  const miss = ST.filter(s => t[s.k].miss).map(s => `${s.n}: λείπουν ${t[s.k].miss}`);
+  $('sumnote').textContent = (bk ? `Φθηνότερο για όλη τη λίστα: ${ST.find(s => s.k === bk).n}. ` : 'Κανένα κατάστημα δεν έχει όλα τα προϊόντα. ')
+    + `Μοιρασμένα: ${eur(split)}. ` + (miss.length ? miss.join(' · ') + ' (αχνή μπάρα = σύνολο μόνο για όσα έχει).' : '');
+  totals.by = by;
+}
+
+// ---------- κάρτα προϊόντος ----------
+function card(it) {
+  const q = S.list[it.id] || 0, inList = view === 'list', stores = inList ? shopStores() : ST.map(s => s.k);
+  const w = winner(it, stores), u = PER[it.per] || '€', done = inList && S.cart[it.id];
+  const rows = ST.filter(s => stores.includes(s.k)).map(s => {
+    const win = w && w.s === s.k ? ' win' : '';
+    if (s.k === 'sk') return `<div class="o${win}"><span class="s" style="color:${s.c}">${s.n}</span><span class="p">Τιμή από ράφι/φυλλάδιο (${u})</span><span class="v"><input inputmode="decimal" data-sk="${esc(it.id)}" value="${esc(S.sk[it.id] ?? '')}" aria-label="Τιμή Σκλαβενίτη"></span></div>`;
+    const b = best(it, s.k);
+    if (!b) return `<div class="o"><span class="s" style="color:${s.c}">${s.n}</span><span class="p no">Δεν βρέθηκε online</span><span class="v no">—</span></div>`;
+    return `<div class="o${win}"><span class="s" style="color:${s.c}">${s.n}</span><span class="p"><a href="${esc(b.url)}" target="_blank" rel="noopener">${esc(b.name)}</a> · ${eur(b.price)}${b.stale ? ' · παλιά τιμή' : ''}</span><span class="v">${eur(b.cmp)}</span></div>`;
+  }).join('');
+  const ch = change(bestSeries(it.id));
+  const trend = ch && Math.abs(ch.pct) >= 1 ? `<div class="trend">Σε ${ch.days} ${ch.days === 1 ? 'μέρα' : 'μέρες'}: <span class="${ch.pct > 0 ? 'up' : 'down'}">${ch.pct > 0 ? '▲' : '▼'} ${Math.abs(ch.pct).toFixed(0)}%</span> (${eur(ch.from)} → ${eur(ch.to)})</div>` : '';
+  const tg = S.targets[it.id];
+  const alert = openAlert === it.id
+    ? `<div class="al"><span>Ειδοποίησέ με κάτω από</span><input inputmode="decimal" id="tgt" value="${esc(tg ?? '')}" placeholder="${w ? w.cmp.toFixed(2).replace('.', ',') : ''}"> <span>${u}</span><button class="btn pri" data-tsave="${esc(it.id)}">OK</button>${tg ? `<button class="btn" data-tdel="${esc(it.id)}">Σβήσε</button>` : ''}</div>`
+    : tg ? `<div class="al">🔔 Ειδοποίηση κάτω από ${esc(String(tg).replace('.', ','))} ${u}${w && w.cmp <= num(tg) ? ' · <b class="down">Τώρα είναι ' + eur(w.cmp) + '!</b>' : ''}</div>` : '';
+  const alts = ONLINE.filter(s => it.offers && it.offers[s] && it.offers[s].length > 1).map(s => `<li><b>${ST.find(x => x.k === s).n}</b>: ${it.offers[s].slice(1).map(o => `${esc(o.name)} (${eur(o.cmp)})`).join('; ')}</li>`).join('');
+  const isCustom = it.id.startsWith('c_');
+  return `<article class="it${q ? ' on' : ''}${done ? ' done' : ''}"><div class="hd">
+    ${inList ? `<button class="chk" data-cart="${esc(it.id)}" aria-pressed="${!!done}" aria-label="Στο καλάθι">✓</button>` : `<button class="ic" data-fav="${esc(it.id)}" aria-pressed="${S.fav.includes(it.id)}" aria-label="Συχνό προϊόν">${S.fav.includes(it.id) ? '★' : '☆'}</button>`}
+    <div class="n">${esc(it.name)}<small>${u}${q ? ` · ${q} ${QU[it.per]}` : ''}</small></div>
+    <button class="ic" data-alert="${esc(it.id)}" aria-label="Ειδοποίηση τιμής">${tg ? '🔔' : '🔕'}</button>
+    <div class="qty">${q ? `<button data-d="-1" data-id="${esc(it.id)}" aria-label="Λιγότερο">−</button><span>${q}</span>` : ''}<button data-d="1" data-id="${esc(it.id)}" aria-label="Πρόσθεσε">+</button></div></div>
+    ${trend}${rows}${alert}
+    <details class="more"><summary>Ιστορικό${alts ? ' και άλλες επιλογές' : ''}</summary>${isCustom ? '<p class="note">Για δικά σου προϊόντα δεν κρατιέται ιστορικό.</p>' : spark(bestSeries(it.id))}${alts ? `<ul>${alts}</ul>` : ''}${isCustom ? `<p><button class="btn" data-cdel="${esc(it.id)}">Διαγραφή προϊόντος</button></p>` : ''}</details></article>`;
+}
+
+// ---------- προβολές ----------
+function group(items) {
+  const fi = items.filter(i => S.fav.includes(i.id)), rest = items.filter(i => !S.fav.includes(i.id));
+  const cats = [...new Set(rest.map(i => i.cat))];
+  return (fi.length ? '<h2>★ Συχνά</h2>' + fi.map(card).join('') : '') + cats.map(c => `<h2>${esc(c)}</h2>` + rest.filter(i => i.cat === c).map(card).join('')).join('');
+}
+
+function render() {
+  for (const b of document.querySelectorAll('.tabs button')) b.setAttribute('aria-selected', b.dataset.v === view);
+  const qn = norm(query.trim()), match = i => !qn || norm(i.name + ' ' + i.cat).includes(qn);
+  const tools = $('tools'), out = $('out');
+  renderAlerts();
+  if (view === 'all') {
+    tools.innerHTML = `<input class="search" id="q" type="search" placeholder="Αναζήτηση προϊόντος…" value="${esc(query)}" aria-label="Αναζήτηση">
+      <div class="row"><button class="btn" id="favadd">Βάλε τα ★ στη λίστα</button></div>
+      ${S.fav.length ? '' : '<p class="note">Πάτα το ☆ σε όσα ψωνίζεις συχνά για να βγαίνουν πρώτα.</p>'}`;
+    const items = allItems().filter(match);
+    out.innerHTML = items.length ? group(items) : '<p class="empty">Δεν βρέθηκε προϊόν. Πρόσθεσέ το από «Δικά μου».</p>';
+  } else if (view === 'list') {
+    const items = allItems().filter(i => S.list[i.id] > 0);
+    tools.innerHTML = `<div class="chips" role="group" aria-label="Ψωνίζω στο">${[{k:'all',n:'Όλα'}].concat(ST).map(s => `<button data-shop="${s.k}" aria-pressed="${S.shop === s.k}">${s.n}</button>`).join('')}</div>`
+      + (items.length ? `<p class="note">Πάτα ✓ όταν μπαίνει στο καλάθι. ${items.filter(i => S.cart[i.id]).length} από ${items.length}.</p>` : '');
+    if (!items.length) { out.innerHTML = '<p class="empty">Η λίστα είναι άδεια. Πρόσθεσε με το + από «Προϊόντα».</p>'; }
+    else {
+      const todo = items.filter(i => !S.cart[i.id]), done = items.filter(i => S.cart[i.id]);
+      let plan = '';
+      if (S.shop === 'all' && totals.by) plan = `<div class="box"><h3>Πού να πάρεις τι</h3><ul>${ST.filter(s => totals.by[s.k]).map(s => `<li><b>${s.n}</b>: ${totals.by[s.k].map(esc).join(', ')}</li>`).join('')}</ul></div>`;
+      out.innerHTML = plan + todo.map(card).join('') + (done.length ? '<h2>Στο καλάθι</h2>' + done.map(card).join('') : '')
+        + `<div class="row"><button class="btn" id="newshop">Νέα ψώνια (ξε-τσεκάρισμα)</button><button class="btn" id="clear">Άδειασε τη λίστα</button></div>`;
+    }
+  } else if (view === 'changes') {
+    tools.innerHTML = ''; out.innerHTML = changesView();
+  } else if (view === 'mine') {
+    tools.innerHTML = ''; out.innerHTML = mineView();
+  }
+  renderSum();
+}
+
+function renderAlerts() {
+  const hits = Object.keys(S.targets).map(id => { const it = itemById(id), w = it && winner(it, ONLINE); return it && w && w.cmp <= num(S.targets[id]) ? {it, w} : null; }).filter(Boolean);
+  $('alerts').innerHTML = hits.length && view !== 'mine' ? `<div class="box hot"><h3>🔔 Έπεσαν στην τιμή που ήθελες</h3><ul>${hits.map(h => `<li><b>${esc(h.it.name)}</b>: ${ST.find(s => s.k === h.w.s).n} ${eur(h.w.cmp)}</li>`).join('')}</ul></div>` : '';
+}
+
+function changesView() {
+  if (!hist || hist.dates.length < 2) return `<div class="box"><h3>Ιστορικό τιμών</h3><p>Οι τιμές καταγράφονται κάθε πρωί από ${hist ? hist.dates[0] : 'σήμερα'}. Σε λίγες μέρες θα βλέπεις εδώ τι ακρίβυνε και τι φθήνυνε.</p></div>`;
+  const rows = data.items.map(it => ({it, ch: change(bestSeries(it.id), 7)})).filter(r => r.ch && Math.abs(r.ch.pct) >= 1);
+  const mine = new Set([...S.fav, ...Object.keys(S.list)]);
+  const line = r => `<div class="mv"><span>${esc(r.it.name)}<small>${eur(r.ch.from)} → ${eur(r.ch.to)}${PER[r.it.per].slice(1)}, σε ${r.ch.days} ${r.ch.days === 1 ? 'μέρα' : 'μέρες'}</small></span><b class="${r.ch.pct > 0 ? 'up' : 'down'}">${r.ch.pct > 0 ? '▲' : '▼'} ${Math.abs(r.ch.pct).toFixed(0)}%</b></div>`;
+  const up = rows.filter(r => r.ch.pct > 0).sort((a, b) => b.ch.pct - a.ch.pct), down = rows.filter(r => r.ch.pct < 0).sort((a, b) => a.ch.pct - b.ch.pct);
+  const my = rows.filter(r => mine.has(r.it.id));
+  return `<p class="note">Φθηνότερη τιμή κάθε προϊόντος (ΑΒ, My Market, Lidl), τελευταίες 7 μέρες.</p>`
+    + (my.length ? `<div class="box"><h3>Στα δικά σου (★ και λίστα)</h3>${my.map(line).join('')}</div>` : '')
+    + `<div class="box"><h3>Φθήνυναν</h3>${down.length ? down.map(line).join('') : '<p class="note">Τίποτα.</p>'}</div>`
+    + `<div class="box"><h3>Ακρίβυναν</h3>${up.length ? up.map(line).join('') : '<p class="note">Τίποτα.</p>'}</div>`;
+}
+
+// ---------- δικά μου προϊόντα (ζωντανή αναζήτηση στα sites) ----------
+function mineView() {
+  const list = S.custom.length ? S.custom.map(card).join('') : '<p class="note">Δεν έχεις προσθέσει ακόμα δικά σου προϊόντα.</p>';
+  let res = '';
+  if (draft && draft.loading) res = '<p class="note">Ψάχνω σε ΑΒ, My Market, Lidl…</p>';
+  else if (draft && draft.results) {
+    res = ONLINE.map(s => { const r = draft.results[s] || [];
+      return `<h3>${ST.find(x => x.k === s).n}</h3><div class="res">` + (r.length ? r.slice(0, 8).map((p, i) => `<label><input type="radio" name="pick-${s}" value="${i}" ${draft.pick[s] === i ? 'checked' : ''}><span>${esc(p.name)}<br><small>${eur(p.price)}${p.cmp ? ' · ' + eur(p.cmp) + PER[draft.per].slice(1) : ''}</small></span><span></span></label>`).join('') + `<label><input type="radio" name="pick-${s}" value="-1" ${draft.pick[s] == null ? 'checked' : ''}><span>Κανένα από αυτά</span><span></span></label>` : '<p class="note">Δεν βρέθηκε τίποτα.</p>') + '</div>'; }).join('')
+      + `<button class="btn pri" id="csave">Αποθήκευση προϊόντος</button>`;
+  } else if (draft && draft.error) res = `<p class="note">${esc(draft.error)}</p>`;
+  return `<div class="box form"><h3>Πρόσθεσε προϊόν</h3>
+    <label for="cname">Όνομα (όπως θες να φαίνεται)</label><input id="cname" value="${esc(draft ? draft.name : '')}" placeholder="π.χ. Γάλα ΝΟΥΝΟΥ Family 1lt">
+    <label for="cq">Τι να ψάξω στα sites (μάρκα, προϊόν, μέγεθος)</label><input id="cq" value="${esc(draft ? draft.q : '')}" placeholder="π.χ. νουνου family γάλα">
+    <label for="cper">Σύγκριση</label><select id="cper">${['kg','lt','τεμ'].map(p => `<option value="${p}" ${draft && draft.per === p ? 'selected' : ''}>${PER[p]}</option>`).join('')}</select>
+    <div class="row"><button class="btn pri" id="csearch">Αναζήτηση</button></div>${res}</div>
+    <h2>Τα προϊόντα μου</h2>${list}`;
+}
+
+const UNIT_RE = /(\d+(?:[.,]\d+)?)\s*(kg|κιλ|gr|g|γρ|ml|lt|l|λιτ)\b/i, MULTI_RE = /(\d+)\s*[xχ×]\s*(\d+(?:[.,]\d+)?)\s*(kg|gr|g|γρ|ml|lt|l)\b/i;
+function sizeFromName(name) {
+  const n = name.toLowerCase(); let m = n.match(MULTI_RE), cnt = 1, q, u;
+  if (m) { cnt = +m[1]; q = num(m[2]); u = m[3]; } else { m = n.match(UNIT_RE); if (!m) return null; q = num(m[1]); u = m[2]; }
+  if (['gr','g','γρ','ml'].includes(u)) q /= 1000;
+  return q > 0 ? cnt * q : null;
+}
+const unitLabel = t => { const m = String(t || '').match(/(\d+(?:[.,]\d+)?)\s*€/); return m ? num(m[1]) : null; };
+
+const SEARCH = {
+  async ab(q) {
+    const body = JSON.stringify({operationName:'S', query:'query S($lang:String $searchQuery:String $pageSize:Int $pageNumber:Int){productSearch:productSearchV2(lang:$lang searchQuery:$searchQuery pageSize:$pageSize pageNumber:$pageNumber){products{code name manufacturerName url price{value supplementaryPriceLabel1}}}}', variables:{lang:'gr', searchQuery:q, pageSize:30, pageNumber:0}});
+    const r = await fetch('https://www.ab.gr/api/v1/', {method:'POST', headers:{'content-type':'application/json','x-apollo-operation-name':'S','apollographql-client-name':'gr-ab-web-stores'}, body});
+    const j = await r.json();
+    return (j.data.productSearch.products || []).filter(p => p.price && p.price.value).map(p => ({name: [p.manufacturerName, p.name].filter(Boolean).join(' '), price: p.price.value, unit: unitLabel(p.price.supplementaryPriceLabel1), url: 'https://www.ab.gr' + (p.url || '')}));
+  },
+  async mymarket(q) {
+    const t = await (await fetch('https://www.mymarket.gr/search?query=' + encodeURIComponent(q))).text();
+    const found = new Map(), ta = document.createElement('textarea');
+    const un = s => { ta.innerHTML = s; return ta.value; };
+    for (const part of t.split('data-google-analytics-item-param="').slice(1)) {
+      let d; try { d = JSON.parse(un(part.split('"', 1)[0])); } catch(e) { continue; }
+      const r = found.get(d.id) || {name: un(d.name), price: null, unit: null, url: ''};
+      const w = part.match(/price-whole">\s*([\d.]+)\s*</), f = part.match(/price-fraction">\s*(\d+)\s*</);
+      const m = part.match(/measure-label-wrapper">\s*<span[^>]*>([^<]+)<\/span>/), u = part.match(/<a href="(https:\/\/www\.mymarket\.gr\/[^"]+)"/);
+      if (w && r.price == null) r.price = parseFloat(w[1].replace(/\./g, '') + '.' + (f ? f[1] : '0'));
+      if (m && r.unit == null) r.unit = unitLabel(m[1]);
+      if (u && !r.url) r.url = u[1];
+      found.set(d.id, r);
+    }
+    return [...found.values()].filter(r => r.price != null).map(r => norm(r.name).includes('τιμη κιλου') ? {...r, unit: r.price, name: r.name.replace(/\s*Τιμή Κιλού/i, '') + ' (χύμα, τιμή κιλού)'} : r);
+  },
+  async lidl(q) {
+    const j = await (await fetch('https://www.lidl-hellas.gr/q/api/search?locale=el_GR&assortment=GR&version=v2.0.0&fetchsize=30&q=' + encodeURIComponent(q))).json();
+    return (j.items || []).map(it => { const g = (it.gridbox || {}).data || {}, p = g.price || {}; if (!p.price) return null;
+      let bp = p.basePrice; bp = bp && bp.text ? bp.text : bp; let unit = null;
+      if (bp) { const v = [...String(bp).matchAll(/(\d+(?:[.,]\d+)?)\s*€/g)]; if (v.length) { unit = num(v[v.length - 1][1]); const m = String(bp).match(/^\s*(\d+(?:[.,]\d+)?)\s*(kg|l|lt|g|ml)/i); if (m && /^(g|ml)$/i.test(m[2])) unit = unit * 1000 / num(m[1]); } }
+      return {name: g.fullTitle || '', price: p.price, unit, url: 'https://www.lidl-hellas.gr' + (g.canonicalUrl || '')}; }).filter(Boolean);
+  },
+};
+function withCmp(p, per) {
+  let cmp = null;
+  if (per === 'τεμ') cmp = p.price;
+  else { let u = p.unit; if (!u) { const s = sizeFromName(p.name); if (s) u = Math.round(p.price / s * 100) / 100; } cmp = u; }
+  return {...p, cmp};
+}
+async function liveSearch(q, per) {
+  const out = {}, errs = [];
+  await Promise.all(ONLINE.map(async s => { try { out[s] = (await SEARCH[s](q)).map(p => withCmp(p, per)); } catch(e) { out[s] = []; errs.push(s); } }));
+  return {out, errs};
+}
+async function refreshCustom() {
+  if (!isNative || !S.custom.length) return;
+  const last = load('k-custom-at', 0); if (Date.now() - last < 6 * 3600e3) return;
+  for (const c of S.custom) {
+    try {
+      const {out} = await liveSearch(c.q, c.per);
+      for (const s of ONLINE) { const cur = c.offers[s] && c.offers[s][0]; if (!cur) continue;
+        const fresh = (out[s] || []).find(p => p.url === cur.url);
+        c.offers[s] = [fresh ? fresh : {...cur, stale: true}]; }
+    } catch(e) {}
+  }
+  save('k-custom-at', Date.now()); persist(); render();
+}
+
+// ---------- ειδοποιήσεις ----------
+async function syncRunner(ask) {
+  if (!Runner) return;
+  try {
+    if (ask) await Runner.requestPermissions({apis: ['notifications']});
+    const t = {}; for (const id in S.targets) if (!id.startsWith('c_')) t[id] = num(S.targets[id]);
+    await Runner.dispatchEvent({label: 'gr.fthinokalathi.app.check', event: 'saveConfig', details: {dataUrl: DATA_URL, targets: t}});
+  } catch(e) { console.warn(e); }
+}
+
+// ---------- συμβάντα ----------
+document.addEventListener('click', async e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const d = b.dataset;
+  if (d.v) { view = d.v; openAlert = null; render(); scrollTo(0, 0); return; }
+  if (d.fav) { S.fav = S.fav.includes(d.fav) ? S.fav.filter(x => x !== d.fav) : [...S.fav, d.fav]; persist(); render(); return; }
+  if (d.id) { const it = itemById(d.id), st = STEP[it.per] || 1; const v = +((S.list[d.id] || 0) + st * +d.d).toFixed(2);
+    if (v <= 0) { delete S.list[d.id]; delete S.cart[d.id]; } else S.list[d.id] = v; persist(); render(); return; }
+  if (d.cart) { S.cart[d.cart] = !S.cart[d.cart]; if (!S.cart[d.cart]) delete S.cart[d.cart]; persist(); render(); return; }
+  if (d.shop) { S.shop = d.shop; persist(); render(); return; }
+  if (d.alert) { openAlert = openAlert === d.alert ? null : d.alert; render(); const i = $('tgt'); if (i) i.focus(); return; }
+  if (d.tsave) { const v = num($('tgt').value); if (v > 0) { S.targets[d.tsave] = v; persist(); openAlert = null; render(); await syncRunner(true); toast(d.tsave.startsWith('c_') ? 'Αποθηκεύτηκε. Για δικά σου προϊόντα ο έλεγχος γίνεται όταν ανοίγεις το app.' : 'Θα σε ειδοποιήσω όταν πέσει η τιμή.'); } return; }
+  if (d.tdel) { delete S.targets[d.tdel]; persist(); openAlert = null; render(); syncRunner(); return; }
+  if (d.cdel) { S.custom = S.custom.filter(c => c.id !== d.cdel); delete S.list[d.cdel]; delete S.targets[d.cdel]; S.fav = S.fav.filter(x => x !== d.cdel); persist(); render(); return; }
+  if (b.id === 'favadd') { for (const id of S.fav) if (!(S.list[id] > 0)) { const it = itemById(id); if (it) S.list[id] = STEP[it.per] || 1; } persist(); render(); toast('Μπήκαν στη λίστα.'); return; }
+  if (b.id === 'newshop') { S.cart = {}; persist(); render(); return; }
+  if (b.id === 'clear') { S.list = {}; S.cart = {}; persist(); render(); return; }
+  if (b.id === 'csearch') {
+    const name = $('cname').value.trim(), q = $('cq').value.trim() || name, per = $('cper').value;
+    if (!name) { toast('Γράψε όνομα προϊόντος.'); return; }
+    draft = {name, q, per, loading: true, pick: {}}; render();
+    if (!isNative) { draft = {...draft, loading: false, error: 'Η αναζήτηση στα sites δουλεύει μόνο μέσα στο app στο κινητό.'}; render(); return; }
+    const {out, errs} = await liveSearch(q, per);
+    const pick = {};
+    draft = {...draft, loading: false, results: out, pick}; render();
+    if (errs.length) toast('Δεν απάντησε: ' + errs.map(s => ST.find(x => x.k === s).n).join(', '));
+    return;
+  }
+  if (b.id === 'csave') {
+    const offers = {};
+    for (const s of ONLINE) { const el = document.querySelector(`input[name="pick-${s}"]:checked`), i = el ? +el.value : -1; if (i >= 0 && draft.results[s][i] && draft.results[s][i].cmp) offers[s] = [draft.results[s][i]]; }
+    const id = 'c_' + Date.now().toString(36);
+    S.custom.push({id, name: draft.name, q: draft.q, per: draft.per, cat: 'Δικά μου', offers});
+    S.fav.push(id); draft = null; persist(); render(); toast('Προστέθηκε και μπήκε στα ★.'); return;
+  }
+});
+document.addEventListener('change', e => {
+  const id = e.target.dataset.sk; if (!id) return;
+  const v = e.target.value.trim(); if (v) S.sk[id] = v; else delete S.sk[id]; persist(); render();
+});
+document.addEventListener('input', e => {
+  if (e.target.id === 'q') { query = e.target.value; const pos = e.target.selectionStart; render(); const q = $('q'); q.focus(); q.setSelectionRange(pos, pos); }
+  if (draft && ['cname','cq'].includes(e.target.id)) draft[e.target.id === 'cname' ? 'name' : 'q'] = e.target.value;
+});
+document.addEventListener('visibilitychange', () => { if (!document.hidden) start(true); });
+
+// ---------- εκκίνηση ----------
+async function start(quiet) {
+  try {
+    [data, hist] = await Promise.all([getJSON('prices.json'), getJSON('history.json').catch(() => null)]);
+    $('upd').textContent = `Τιμές ${data.updated} · ΑΒ, My Market, Lidl online · Σκλαβενίτης χειροκίνητα`;
+    if (!quiet) render(); else if (!draft && !openAlert) render();
+  } catch(e) {
+    $('out').innerHTML = '<p class="empty">Δεν φόρτωσαν οι τιμές. Έλεγξε τη σύνδεση και ξανάνοιξε το app.</p>';
+  }
+  refreshCustom();
+}
+start(); syncRunner(false);
+}

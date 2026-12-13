@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="el">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Φθηνό καλάθι</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="w">
+    <h1>Φθηνό καλάθι</h1>
+    <p id="upd">Φόρτωση τιμών…</p>
+  </div>
+  <nav class="tabs w" role="tablist">
+    <button data-v="all" aria-selected="true">Προϊόντα</button>
+    <button data-v="list" aria-selected="false">Λίστα <span id="cnt">0</span></button>
+    <button data-v="changes" aria-selected="false">Αλλαγές</button>
+    <button data-v="mine" aria-selected="false">Δικά μου</button>
+  </nav>
+</header>
+<section class="sum" id="sumwrap"><div class="w">
+  <div class="bars" id="bars"></div>
+  <p class="note" id="sumnote"></p>
+</div></section>
+<main class="w">
+  <div id="alerts"></div>
+  <div id="tools"></div>
+  <div id="out"></div>
+</main>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

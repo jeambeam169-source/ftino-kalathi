@@ -1,0 +1,16 @@
+{
+  "appId": "gr.fthinokalathi.app",
+  "appName": "Φθηνό καλάθι",
+  "webDir": "www",
+  "plugins": {
+    "CapacitorHttp": { "enabled": true },
+    "BackgroundRunner": {
+      "label": "gr.fthinokalathi.app.check",
+      "src": "runners/background.js",
+      "event": "checkPrices",
+      "repeat": true,
+      "interval": 360,
+      "autoStart": true
+    }
+  }
+}

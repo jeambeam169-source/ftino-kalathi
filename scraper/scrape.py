@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""Τραβάει τιμές από ΑΒ, My Market και Lidl για τη λίστα προϊόντων items.py
+και γράφει prices.json για τη σελίδα."""
+import json, re, html, time, sys, unicodedata, urllib.parse, urllib.request, datetime
+from concurrent.futures import ThreadPoolExecutor
+sys.path.insert(0, __file__.rsplit('/', 1)[0])
+from items import ITEMS
+
+UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36"
+
+def get(url, data=None, headers=None):
+    h = {"User-Agent": UA, "Accept-Language": "el-GR,el"}
+    h.update(headers or {})
+    req = urllib.request.Request(url, data=data, headers=h)
+    for i in range(3):
+        try:
+            with urllib.request.urlopen(req, timeout=40) as r:
+                return r.read().decode("utf8")
+        except Exception as e:
+            err = e
+            time.sleep(2 * (i + 1))
+    print("FAIL", url, err, file=sys.stderr)
+    return ""
+
+def norm(s):
+    s = unicodedata.normalize("NFD", s.lower())
+    s = "".join(c for c in s if unicodedata.category(c) != "Mn")
+    return s.replace("ς", "σ")
+
+def num(s):
+    return float(s.replace(".", "").replace(",", ".")) if "," in s else float(s)
+
+UNIT_RE = re.compile(r"(\d+(?:[.,]\d+)?)\s*(kg|κιλ|κ\.|gr|g|γρ|ml|lt|l|λιτ|λτ)\b", re.I)
+MULTI_RE = re.compile(r"(\d+)\s*[xχ×]\s*(\d+(?:[.,]\d+)?)\s*(kg|gr|g|γρ|ml|lt|l)\b", re.I)
+
+def size_from_name(name):
+    """Επιστρέφει ποσότητα σε kg ή lt, αν φαίνεται στο όνομα."""
+    n = name.lower()
+    m = MULTI_RE.search(n)
+    if m:
+        cnt, q, u = int(m.group(1)), num(m.group(2)), m.group(3)
+    else:
+        m = UNIT_RE.search(n)
+        if not m:
+            return None
+        cnt, q, u = 1, num(m.group(1)), m.group(2)
+    if u in ("gr", "g", "γρ", "ml"):
+        q /= 1000
+    return cnt * q if q > 0 else None
+
+def unit_from_label(txt):
+    m = re.search(r"(\d+(?:[.,]\d+)?)\s*€", txt or "")
+    return num(m.group(1)) if m else None
+
+# ---------- ΑΒ ----------
+AB_Q = ('query S($lang:String $searchQuery:String $pageSize:Int $pageNumber:Int){productSearch:productSearchV2('
+        'lang:$lang searchQuery:$searchQuery pageSize:$pageSize pageNumber:$pageNumber){products{code name '
+        'manufacturerName url price{value supplementaryPriceLabel1}}}}')
+
+def ab(q):
+    body = json.dumps({"operationName": "S", "query": AB_Q,
+                       "variables": {"lang": "gr", "searchQuery": q, "pageSize": 50, "pageNumber": 0}}).encode()
+    t = get("https://www.ab.gr/api/v1/", body, {"content-type": "application/json",
+            "x-apollo-operation-name": "S", "apollographql-client-name": "gr-ab-web-stores"})
+    out = []
+    try:
+        prods = json.loads(t)["data"]["productSearch"]["products"]
+    except Exception:
+        return out
+    for p in prods:
+        pr = p.get("price") or {}
+        if not pr.get("value"):
+            continue
+        name = " ".join(x for x in [p.get("manufacturerName"), p["name"]] if x)
+        out.append({"name": name, "price": pr["value"],
+                    "unit": unit_from_label(pr.get("supplementaryPriceLabel1")),
+                    "url": "https://www.ab.gr" + (p.get("url") or "")})
+    return out
+
+# ---------- My Market ----------
+def mymarket(q):
+    t = get("https://www.mymarket.gr/search?query=" + urllib.parse.quote(q))
+    found = {}
+    for part in t.split('data-google-analytics-item-param="')[1:]:
+        try:
+            d = json.loads(html.unescape(part.split('"', 1)[0]))
+        except Exception:
+            continue
+        w = re.search(r'price-whole">\s*([\d.]+)\s*<', part)
+        f = re.search(r'price-fraction">\s*(\d+)\s*<', part)
+        m = re.search(r'measure-label-wrapper">\s*<span[^>]*>([^<]+)</span>', part)
+        u = re.search(r'<a href="(https://www\.mymarket\.gr/[^"]+)"', part)
+        r = found.setdefault(d["id"], {"name": html.unescape(d["name"]), "price": None, "unit": None, "url": ""})
+        if w and r["price"] is None:
+            r["price"] = float(w.group(1).replace(".", "") + "." + (f.group(1) if f else "0"))
+        if m and r["unit"] is None:
+            r["unit"] = unit_from_label(m.group(1))
+        if u and not r["url"]:
+            r["url"] = u.group(1)
+    out = []
+    for r in found.values():
+        if r["price"] is None:
+            continue
+        if "τιμη κιλου" in norm(r["name"]):
+            r["unit"] = r["price"]
+            r["name"] = re.sub(r"\s*Τιμή Κιλού", "", r["name"], flags=re.I) + " (χύμα, τιμή κιλού)"
+        out.append(r)
+    return out
+
+# ---------- Lidl ----------
+def lidl(q):
+    t = get("https://www.lidl-hellas.gr/q/api/search?locale=el_GR&assortment=GR&version=v2.0.0&fetchsize=50&q="
+            + urllib.parse.quote(q))
+    out = []
+    try:
+        items = json.loads(t).get("items", [])
+    except Exception:
+        return out
+    for it in items:
+        g = it.get("gridbox", {}).get("data", {})
+        p = g.get("price") or {}
+        if not p.get("price"):
+            continue
+        bp = p.get("basePrice")
+        bp = bp.get("text") if isinstance(bp, dict) else bp
+        unit = None
+        if bp:  # "1 Kg = Από 0,80 € σε 0,64€" -> τελευταία τιμή
+            vals = re.findall(r"(\d+(?:[.,]\d+)?)\s*€", bp)
+            if vals:
+                unit = num(vals[-1])
+                m = re.match(r"\s*(\d+(?:[.,]\d+)?)\s*(kg|l|lt|g|ml)", bp, re.I)
+                if m and m.group(2).lower() in ("g", "ml"):
+                    unit = unit * 1000 / num(m.group(1))
+        out.append({"name": g.get("fullTitle", ""), "price": p["price"], "unit": unit,
+                    "url": "https://www.lidl-hellas.gr" + (g.get("canonicalUrl") or "")})
+    return out
+
+STORES = {"ab": ab, "mymarket": mymarket, "lidl": lidl}
+
+def has(n, tok):
+    if tok.endswith("!"):
+        return re.search(r"(?<!\w)" + re.escape(tok[:-1]) + r"(?!\w)", n) is not None
+    return tok in n
+
+COUNT_RE = {"wash": r"(\d+)\s*(?:μεζ|μεζουρ|πλυσ|wash)", "roll": r"(\d+)\s*ρολ"}
+
+def match(item, prods):
+    inc = [norm(x) for x in item.get("inc", [])]
+    exc = [norm(x) for x in item.get("exc", [])]
+    per = item.get("per")
+    res = []
+    for p in prods:
+        n = norm(p["name"])
+        if inc and not any(all(has(n, w) for w in grp.split("+")) for grp in inc):
+            continue
+        if any(has(n, w) for w in exc):
+            continue
+        if per in COUNT_RE:
+            m = re.search(COUNT_RE[per], n)
+            p["cmp"] = round(p["price"] / int(m.group(1)), 3) if m and int(m.group(1)) > 0 else None
+        elif per == "τεμ":
+            p["cmp"] = p["price"]
+        else:
+            if per == "lt" and p["unit"] and p["unit"] < 0.3 and "μεζ" in n:
+                p["unit"] = None
+            if p["unit"] is None:
+                s = size_from_name(p["name"])
+                if s:
+                    p["unit"] = round(p["price"] / s, 2)
+            p["cmp"] = p["unit"]
+        if p["cmp"]:
+            res.append(p)
+    res.sort(key=lambda p: p["cmp"])
+    return res[:4]
+
+def run():
+    jobs = [(it, s) for it in ITEMS for s in STORES]
+    def work(j):
+        it, s = j
+        return it["id"], s, match(it, STORES[s](it["q"]))
+    data = {it["id"]: {} for it in ITEMS}
+    with ThreadPoolExecutor(6) as ex:
+        for iid, s, res in ex.map(work, jobs):
+            data[iid][s] = res
+    out = {"updated": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
+           "items": [{k: it[k] for k in ("id", "name", "cat", "per")} | {"offers": data[it["id"]]} for it in ITEMS]}
+    path = sys.argv[1] if len(sys.argv) > 1 else __file__.rsplit("/", 1)[0] + "/prices.json"
+    json.dump(out, open(path, "w", encoding="utf8"), ensure_ascii=False)
+    for it in out["items"]:
+        print(it["name"], {s: (o[0]["cmp"] if o else "-") for s, o in it["offers"].items()})
+
+if __name__ == "__main__":
+    run()
