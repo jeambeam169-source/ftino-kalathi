@@ -1,0 +1,36 @@
+name: Sklavenitis probe (δοκιμαστικό)
+
+on:
+  push:
+    branches: [sk-probe]
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch sklavenitis.gr
+        run: |
+          mkdir out
+          python3 - <<'PY'
+          import urllib.request, urllib.error
+          UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36"
+          urls = {
+            "home": "https://www.sklavenitis.gr/",
+            "search": "https://www.sklavenitis.gr/apotelesmata-anazitisis/?Query=%CE%B3%CE%AC%CE%BB%CE%B1",
+          }
+          for k, u in urls.items():
+              req = urllib.request.Request(u, headers={"User-Agent": UA, "Accept-Language": "el-GR,el"})
+              try:
+                  with urllib.request.urlopen(req, timeout=40) as r:
+                      body = r.read(); code = r.status
+              except urllib.error.HTTPError as e:
+                  body = e.read(); code = e.code
+              except Exception as e:
+                  body = repr(e).encode(); code = -1
+              print(k, code, len(body))
+              open(f"out/{k}.html", "wb").write(body)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sk-probe
+          path: out
