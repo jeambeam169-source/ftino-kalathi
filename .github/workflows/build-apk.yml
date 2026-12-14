@@ -48,12 +48,24 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk ../FthinoKalathi.apk
 
       - name: Publish to the "app" release
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view app >/dev/null 2>&1 || gh release create app --title "Φθηνό καλάθι" --notes "Κατέβασε το FthinoKalathi.apk στο κινητό και άνοιξέ το για εγκατάσταση."
           gh release upload app FthinoKalathi.apk --clobber
           gh release edit app --notes "Κατέβασε το FthinoKalathi.apk στο κινητό και άνοιξέ το για εγκατάσταση. Έκδοση 1.${{ github.run_number }}."
+
+      # Δοκιμαστικά builds από άλλα branches: ξεχωριστό release "dokimi", για να μη χαλάει η κανονική εφαρμογή
+      - name: Publish test build
+        if: github.ref != 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp FthinoKalathi.apk FthinoKalathi-dokimi.apk
+          gh release view dokimi >/dev/null 2>&1 || gh release create dokimi --prerelease --title "Δοκιμαστική έκδοση" --notes "Δοκιμαστική έκδοση από το branch ${{ github.ref_name }}."
+          gh release upload dokimi FthinoKalathi-dokimi.apk --clobber
+          gh release edit dokimi --notes "Δοκιμαστική έκδοση από το branch ${{ github.ref_name }}, build ${{ github.run_number }}."
 
       - uses: actions/upload-artifact@v4
         with:

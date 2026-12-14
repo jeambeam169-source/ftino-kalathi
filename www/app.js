@@ -15,14 +15,16 @@ const save = (k,v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catc
 const $ = id => document.getElementById(id);
 const isNative = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
 const Runner = isNative && window.Capacitor.registerPlugin ? window.Capacitor.registerPlugin('BackgroundRunner') : null;
+const Scanner = isNative && window.Capacitor.registerPlugin ? window.Capacitor.registerPlugin('BarcodeScanner') : null;
 
 let data = null, hist = null;
 let S = {
   list: load('k-list', {}), fav: load('k-fav', []), cart: load('k-cart', {}), sk: load('k-sk', {}),
   targets: load('k-targets', {}), custom: load('k-custom', []), shop: load('k-shop', 'all'),
+  shelf: load('k-shelf', []), place: load('k-place', ''),
 };
-let view = 'all', query = '', openAlert = null, draft = null;
-const persist = () => { for (const k of ['list','fav','cart','sk','targets','custom','shop']) save('k-'+k, S[k]); };
+let view = 'all', query = '', openAlert = null, draft = null, scan = null;
+const persist = () => { for (const k of ['list','fav','cart','sk','targets','custom','shop','shelf','place']) save('k-'+k, S[k]); };
 
 function toast(msg) {
   const t = $('toast'); t.textContent = msg; t.classList.add('show');
@@ -98,7 +100,7 @@ function renderSum() {
   const {t, n, split, by} = totals();
   $('cnt').textContent = n;
   const wrap = $('sumwrap');
-  if (!n || view === 'changes' || view === 'mine') { wrap.classList.add('hide'); return; }
+  if (!n || view === 'changes' || view === 'mine' || view === 'scan') { wrap.classList.add('hide'); return; }
   wrap.classList.remove('hide');
   const full = ST.filter(s => t[s.k].miss === 0), max = Math.max(...ST.map(s => t[s.k].sum), .01);
   const bk = full.length ? full.reduce((a, b) => t[a.k].sum <= t[b.k].sum ? a : b).k : null;
@@ -172,6 +174,8 @@ function render() {
     tools.innerHTML = ''; out.innerHTML = changesView();
   } else if (view === 'mine') {
     tools.innerHTML = ''; out.innerHTML = mineView();
+  } else if (view === 'scan') {
+    tools.innerHTML = ''; out.innerHTML = scanView();
   }
   renderSum();
 }
@@ -226,7 +230,7 @@ const SEARCH = {
     const body = JSON.stringify({operationName:'S', query:'query S($lang:String $searchQuery:String $pageSize:Int $pageNumber:Int){productSearch:productSearchV2(lang:$lang searchQuery:$searchQuery pageSize:$pageSize pageNumber:$pageNumber){products{code name manufacturerName url price{value supplementaryPriceLabel1}}}}', variables:{lang:'gr', searchQuery:q, pageSize:30, pageNumber:0}});
     const r = await fetch('https://www.ab.gr/api/v1/', {method:'POST', headers:{'content-type':'application/json','x-apollo-operation-name':'S','apollographql-client-name':'gr-ab-web-stores'}, body});
     const j = await r.json();
-    return (j.data.productSearch.products || []).filter(p => p.price && p.price.value).map(p => ({name: [p.manufacturerName, p.name].filter(Boolean).join(' '), price: p.price.value, unit: unitLabel(p.price.supplementaryPriceLabel1), url: 'https://www.ab.gr' + (p.url || '')}));
+    return (j.data.productSearch.products || []).filter(p => p.price && p.price.value).map(p => ({name: [p.manufacturerName, p.name].filter(Boolean).join(' '), brand: p.manufacturerName || '', price: p.price.value, unit: unitLabel(p.price.supplementaryPriceLabel1), url: 'https://www.ab.gr' + (p.url || '')}));
   },
   async mymarket(q) {
     const t = await (await fetch('https://www.mymarket.gr/search?query=' + encodeURIComponent(q))).text();
@@ -250,6 +254,18 @@ const SEARCH = {
       let bp = p.basePrice; bp = bp && bp.text ? bp.text : bp; let unit = null;
       if (bp) { const v = [...String(bp).matchAll(/(\d+(?:[.,]\d+)?)\s*€/g)]; if (v.length) { unit = num(v[v.length - 1][1]); const m = String(bp).match(/^\s*(\d+(?:[.,]\d+)?)\s*(kg|l|lt|g|ml)/i); if (m && /^(g|ml)$/i.test(m[2])) unit = unit * 1000 / num(m[1]); } }
       return {name: g.fullTitle || '', price: p.price, unit, url: 'https://www.lidl-hellas.gr' + (g.canonicalUrl || '')}; }).filter(Boolean);
+  },
+  // Σκλαβενίτης: μόνο για το σκάνερ (ζωντανά από το κινητό). Ίδια ανάγνωση με το scraper/sklavenitis.py.
+  async sk(q) {
+    const t = await (await fetch('https://www.sklavenitis.gr/apotelesmata-anazitisis/?q=' + encodeURIComponent(q))).text();
+    const ta = document.createElement('textarea'), un = s => { ta.innerHTML = s; return ta.value; }, out = [];
+    for (const part of t.split('class="product__titleWrap"').slice(1)) {
+      const a = part.match(/<a href="([^"]+)" class="product__title">\s*([^<]+?)\s*<\/a>/), p = part.match(/data-price="([\d.,]+)"/);
+      if (!a || !p) continue;
+      const u = part.match(/priceAnagogis">[\s\S]*?priceContainer__price">[\s\S]*?<\/span>\s*([\d.,]+)\s*€/);
+      out.push({name: un(a[2]), price: num(p[1]), unit: u ? num(u[1]) : null, url: 'https://www.sklavenitis.gr' + a[1]});
+    }
+    return out;
   },
 };
 function withCmp(p, per) {
@@ -275,6 +291,87 @@ async function refreshCustom() {
     } catch(e) {}
   }
   save('k-custom-at', Date.now()); persist(); render();
+}
+
+// ---------- σκάνερ barcode ----------
+// ΑΒ και My Market βρίσκουν το προϊόν από το barcode. Lidl και Σκλαβενίτης δεν ψάχνουν με barcode,
+// οπότε εκεί ψάχνουμε με μάρκα + μέγεθος και ο χρήστης κρίνει αν είναι το ίδιο.
+const BY_EAN = ['ab', 'mymarket'], BY_NAME = ['lidl', 'sk'];
+function shortQuery(p) {
+  if (!p) return '';
+  const brand = p.brand || p.name.split(/\s+/)[0], m = p.name.match(MULTI_RE) || p.name.match(UNIT_RE);
+  return (brand + (m ? ' ' + m[0].replace(/\s+/g, '') : '')).trim();
+}
+async function scanByName(q) {
+  scan.q = q; scan.nameLoading = true; render();
+  const errs = [];
+  await Promise.all(BY_NAME.map(async s => {
+    try {
+      let r = q ? await SEARCH[s](q) : [];
+      // χωρίς αποτέλεσμα με μάρκα + μέγεθος: δοκίμασε μόνο τη μάρκα
+      const b = q.replace(/\s*\S*\d\S*$/, '');
+      if (!r.length && b && b !== q) r = await SEARCH[s](b);
+      scan.res[s] = r.slice(0, 5);
+    } catch(e) { scan.res[s] = []; errs.push(s); }
+  }));
+  scan.nameLoading = false; scan.errs = [...new Set((scan.errs || []).concat(errs))];
+  if (scan.errs.length) toast('Δεν απάντησε: ' + scan.errs.map(s => ST.find(x => x.k === s).n).join(', '));
+  render();
+}
+async function lookupEan(raw) {
+  const ean = String(raw || '').replace(/\D/g, '');
+  if (ean.length < 8) { toast('Το barcode θέλει τουλάχιστον 8 ψηφία.'); return; }
+  scan = {ean, loading: true, res: {}, errs: []}; render();
+  if (!isNative) { scan = {...scan, loading: false, error: 'Η αναζήτηση στα sites δουλεύει μόνο μέσα στο app στο κινητό.'}; render(); return; }
+  await Promise.all(BY_EAN.map(async s => { try { scan.res[s] = (await SEARCH[s](ean)).slice(0, 1); } catch(e) { scan.res[s] = []; scan.errs.push(s); } }));
+  const first = scan.res.ab[0] || scan.res.mymarket[0];
+  const prev = S.shelf.find(x => x.ean === ean);
+  scan.name = first ? first.name : prev ? prev.name : '';
+  scan.loading = false;
+  await scanByName(shortQuery(first));
+}
+async function openScanner() {
+  if (!Scanner) { toast('Η κάμερα δουλεύει μόνο μέσα στο app στο κινητό. Γράψε το barcode με το χέρι.'); return; }
+  try {
+    if (Scanner.isGoogleBarcodeScannerModuleAvailable) {
+      const {available} = await Scanner.isGoogleBarcodeScannerModuleAvailable();
+      if (!available) { await Scanner.installGoogleBarcodeScannerModule(); toast('Κατεβαίνει το σκάνερ της Google. Δοκίμασε ξανά σε λίγα δευτερόλεπτα.'); return; }
+    }
+    const {barcodes} = await Scanner.scan({formats: ['EAN_13', 'EAN_8', 'UPC_A', 'UPC_E']});
+    const v = barcodes && barcodes[0] && (barcodes[0].rawValue || barcodes[0].displayValue);
+    if (v) await lookupEan(v);
+  } catch(e) { const m = String(e && e.message || e); if (!/cancel/i.test(m)) toast('Το σκάνερ δεν άνοιξε: ' + m); }
+}
+const fmtDate = t => new Date(t).toLocaleDateString('el-GR', {day: 'numeric', month: 'numeric'});
+function shelfLine(x, i) {
+  return `<div class="mv"><span>${esc(x.name || x.ean)}<small>${ST.find(s => s.k === x.store).n}${x.place ? ' · ' + esc(x.place) : ''} · ${fmtDate(x.at)}</small></span><span><b>${eur(x.price)}</b><button class="x" data-shdel="${i}" aria-label="Διαγραφή">×</button></span></div>`;
+}
+function scanView() {
+  let res = '';
+  if (scan && scan.loading) res = `<p class="note">Ψάχνω το ${esc(scan.ean)} σε ΑΒ και My Market…</p>`;
+  else if (scan && scan.error) res = `<p class="note">${esc(scan.error)}</p>`;
+  else if (scan) {
+    const line = p => `<div class="mv"><span><a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.name)}</a>${p.unit ? `<small>${eur(p.unit)} το κιλό/λίτρο</small>` : ''}</span><b>${eur(p.price)}</b></div>`;
+    const exact = BY_EAN.map(s => `<h3>${ST.find(x => x.k === s).n}</h3>` + ((scan.res[s] || []).length ? scan.res[s].map(line).join('') : '<p class="note">Δεν το έχει online.</p>')).join('');
+    const byName = scan.nameLoading ? '<p class="note">Ψάχνω σε Lidl και Σκλαβενίτη…</p>'
+      : BY_NAME.map(s => `<h3>${ST.find(x => x.k === s).n}</h3>` + ((scan.res[s] || []).length ? scan.res[s].map(line).join('') : '<p class="note">Δεν βρέθηκε.</p>')).join('');
+    const mine = S.shelf.map((x, i) => x.ean === scan.ean ? shelfLine(x, i) : '').join('');
+    res = `<div class="box"><h3>${scan.name ? esc(scan.name) : 'Άγνωστο προϊόν'}</h3><p class="note">Barcode ${esc(scan.ean)}${scan.name ? '' : '. Δεν το βρήκαν ΑΒ και My Market. Γράψε όνομα παρακάτω για να ψάξω σε Lidl και Σκλαβενίτη.'}</p>
+      ${mine ? '<h3>Τιμές ραφιού που έγραψες</h3>' + mine : ''}
+      <p class="note"><b>Ίδιο barcode</b> (σίγουρα το ίδιο προϊόν):</p>${exact}</div>
+      <div class="box form"><p class="note"><b>Με όνομα</b>: Lidl και Σκλαβενίτης δεν ψάχνουν με barcode. Έλεγξε αν είναι το ίδιο προϊόν.</p>
+      <label for="sq">Τι να ψάξω</label><input id="sq" value="${esc(scan.q || '')}" placeholder="π.χ. coca cola 330ml">
+      <div class="row"><button class="btn" id="sqgo">Ψάξε ξανά σε Lidl και Σκλαβενίτη</button></div>${byName}</div>
+      <div class="box form"><h3>Τιμή στο ράφι</h3><p class="note">Οι τιμές των sites είναι του e-shop. Γράψε την τιμή που βλέπεις στο κατάστημα.</p>
+      <div class="shelf"><select id="shst" aria-label="Κατάστημα">${ST.map(s => `<option value="${s.k}" ${S.shop === s.k ? 'selected' : ''}>${s.n}</option>`).join('')}</select><input id="shpr" inputmode="decimal" placeholder="€" aria-label="Τιμή ραφιού"></div>
+      <label for="shpl">Πού (προαιρετικό)</label><input id="shpl" value="${esc(S.place)}" placeholder="π.χ. Μυτιλήνη">
+      <div class="row"><button class="btn pri" id="shsave">Αποθήκευση τιμής ραφιού</button></div></div>`;
+  }
+  const all = S.shelf.length ? S.shelf.map(shelfLine).join('') : '<p class="note">Δεν έχεις γράψει ακόμα τιμές ραφιού.</p>';
+  return `<div class="box form"><button class="btn pri scanbtn" id="scango">📷 Σκάναρε barcode</button>
+    <label for="ean">ή γράψε το barcode</label><input id="ean" inputmode="numeric" placeholder="π.χ. 5449000000996" value="${esc(scan ? scan.ean : '')}">
+    <div class="row"><button class="btn" id="eango">Αναζήτηση</button></div></div>
+    ${res}<h2>Όλες οι τιμές ραφιού</h2><div class="box">${all}</div>`;
 }
 
 // ---------- ειδοποιήσεις ----------
@@ -304,6 +401,16 @@ document.addEventListener('click', async e => {
   if (b.id === 'favadd') { for (const id of S.fav) if (!(S.list[id] > 0)) { const it = itemById(id); if (it) S.list[id] = STEP[it.per] || 1; } persist(); render(); toast('Μπήκαν στη λίστα.'); return; }
   if (b.id === 'newshop') { S.cart = {}; persist(); render(); return; }
   if (b.id === 'clear') { S.list = {}; S.cart = {}; persist(); render(); return; }
+  if (b.id === 'scango') { await openScanner(); return; }
+  if (b.id === 'eango') { await lookupEan($('ean').value); return; }
+  if (b.id === 'sqgo') { await scanByName($('sq').value.trim()); return; }
+  if (b.id === 'shsave') {
+    const price = num($('shpr').value), store = $('shst').value, place = $('shpl').value.trim();
+    if (!(price > 0)) { toast('Γράψε την τιμή του ραφιού.'); return; }
+    S.shelf.unshift({ean: scan.ean, name: scan.name || ($('sq').value.trim()), store, price, place, at: Date.now()});
+    S.place = place; persist(); render(); toast('Αποθηκεύτηκε η τιμή ραφιού.'); return;
+  }
+  if (d.shdel != null) { S.shelf.splice(+d.shdel, 1); persist(); render(); return; }
   if (b.id === 'csearch') {
     const name = $('cname').value.trim(), q = $('cq').value.trim() || name, per = $('cper').value;
     if (!name) { toast('Γράψε όνομα προϊόντος.'); return; }
@@ -343,7 +450,7 @@ async function start(quiet) {
     // Τιμές Σκλαβενίτη: έρχονται χωριστά (τις ανεβάζει ο υπολογιστής κάθε πρωί)
     if (sk && sk.items) for (const it of data.items) if (sk.items[it.id]) it.offers.sk = sk.items[it.id];
     $('upd').textContent = `Τιμές ${data.updated} · ΑΒ, My Market, Lidl online · Σκλαβενίτης ${sk && sk.updated ? sk.updated : 'χειροκίνητα'}`;
-    if (!quiet) render(); else if (!draft && !openAlert) render();
+    if (!quiet) render(); else if (!draft && !openAlert && !scan) render();
   } catch(e) {
     $('out').innerHTML = '<p class="empty">Δεν φόρτωσαν οι τιμές. Έλεγξε τη σύνδεση και ξανάνοιξε το app.</p>';
   }
