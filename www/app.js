@@ -330,17 +330,38 @@ async function lookupEan(raw) {
   scan.loading = false;
   await scanByName(shortQuery(first));
 }
+// Κάμερα μέσα στην εφαρμογή (πίσω από τη σελίδα). Αν αποτύχει, δοκιμάζει το έτοιμο σκάνερ της Google.
+let camOn = false;
+async function closeCamera() {
+  if (!camOn) return; camOn = false;
+  document.body.classList.remove('barcode-scanner-active');
+  try { await Scanner.removeAllListeners(); await Scanner.stopScan(); } catch(e) {}
+}
+async function googleScan() {
+  const {available} = await Scanner.isGoogleBarcodeScannerModuleAvailable();
+  if (!available) { await Scanner.installGoogleBarcodeScannerModule(); throw new Error('κατεβαίνει το σκάνερ της Google, δοκίμασε ξανά σε λίγο'); }
+  const {barcodes} = await Scanner.scan({formats: ['EAN_13', 'EAN_8', 'UPC_A', 'UPC_E']});
+  return barcodes && barcodes[0] && (barcodes[0].rawValue || barcodes[0].displayValue);
+}
 async function openScanner() {
   if (!Scanner) { toast('Η κάμερα δουλεύει μόνο μέσα στο app στο κινητό. Γράψε το barcode με το χέρι.'); return; }
+  let err1 = '';
   try {
-    if (Scanner.isGoogleBarcodeScannerModuleAvailable) {
-      const {available} = await Scanner.isGoogleBarcodeScannerModuleAvailable();
-      if (!available) { await Scanner.installGoogleBarcodeScannerModule(); toast('Κατεβαίνει το σκάνερ της Google. Δοκίμασε ξανά σε λίγα δευτερόλεπτα.'); return; }
-    }
-    const {barcodes} = await Scanner.scan({formats: ['EAN_13', 'EAN_8', 'UPC_A', 'UPC_E']});
-    const v = barcodes && barcodes[0] && (barcodes[0].rawValue || barcodes[0].displayValue);
-    if (v) await lookupEan(v);
-  } catch(e) { const m = String(e && e.message || e); if (!/cancel/i.test(m)) toast('Το σκάνερ δεν άνοιξε: ' + m); }
+    const {camera} = await Scanner.requestPermissions();
+    if (camera !== 'granted' && camera !== 'limited') throw new Error('δεν δόθηκε άδεια για την κάμερα (Ρυθμίσεις > Εφαρμογές > Φθηνό καλάθι > Άδειες)');
+    await Scanner.addListener('barcodesScanned', async ev => {
+      const b = ev.barcodes && ev.barcodes[0], v = b && (b.rawValue || b.displayValue);
+      if (!v || !camOn) return;
+      await closeCamera(); if (navigator.vibrate) navigator.vibrate(60);
+      await lookupEan(v);
+    });
+    camOn = true; document.body.classList.add('barcode-scanner-active');
+    await Scanner.startScan({formats: ['EAN_13', 'EAN_8', 'UPC_A', 'UPC_E']});
+    return;
+  } catch(e) { err1 = String(e && e.message || e); await closeCamera(); }
+  if (/άδεια/.test(err1)) { toast('Η κάμερα δεν άνοιξε: ' + err1); return; }
+  try { const v = await googleScan(); if (v) await lookupEan(v); }
+  catch(e) { const m = String(e && e.message || e); if (!/cancel/i.test(m)) toast('Η κάμερα δεν άνοιξε: ' + err1 + ' / ' + m); }
 }
 const fmtDate = t => new Date(t).toLocaleDateString('el-GR', {day: 'numeric', month: 'numeric'});
 function shelfLine(x, i) {
@@ -402,6 +423,7 @@ document.addEventListener('click', async e => {
   if (b.id === 'newshop') { S.cart = {}; persist(); render(); return; }
   if (b.id === 'clear') { S.list = {}; S.cart = {}; persist(); render(); return; }
   if (b.id === 'scango') { await openScanner(); return; }
+  if (b.id === 'camclose') { await closeCamera(); return; }
   if (b.id === 'eango') { await lookupEan($('ean').value); return; }
   if (b.id === 'sqgo') { await scanByName($('sq').value.trim()); return; }
   if (b.id === 'shsave') {
