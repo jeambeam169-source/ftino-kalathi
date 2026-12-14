@@ -167,6 +167,13 @@ def lidl(q):
                 r = {"price": old, "unit": lidl_unit(lp.get("basePrice"), first=True)}
         if not r:
             continue
+        # χύμα: "Το κιλό" / "Το λίτρο" χωρίς τιμή μονάδας -> η τιμή είναι ήδη ανά κιλό/λίτρο
+        if r["unit"] is None and norm((p.get("packaging") or {}).get("text") or "").strip() in ("το κιλο", "το λιτρο"):
+            r["unit"] = r["price"]
+        # προσφορά φυλλαδίου που δεν έχει ξεκινήσει ακόμα
+        st = g.get("storeStartDate")
+        if isinstance(st, (int, float)) and st > time.time():
+            r["from"] = lidl_date(st)
         if lp.get("price") and lp["price"] < r["price"]:
             r["plus"] = {"price": lp["price"], "unit": lidl_unit(lp.get("basePrice")),
                          "limit": lp.get("prefix") or None, "until": lidl_date(lpx.get("endDate"))}
