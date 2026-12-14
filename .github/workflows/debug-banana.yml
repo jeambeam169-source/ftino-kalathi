@@ -1,0 +1,24 @@
+name: Debug banana
+on:
+  push:
+    branches: [debug-banana]
+jobs:
+  d:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          python3 - <<'PY'
+          import json, sys, urllib.parse
+          sys.path.insert(0, 'scraper')
+          import scrape
+          for q in ["μπανάνες", "μπανάνα"]:
+              t = scrape.get("https://www.lidl-hellas.gr/q/api/search?locale=el_GR&assortment=GR&version=v2.0.0&fetchsize=50&q=" + urllib.parse.quote(q))
+              j = json.loads(t)
+              print("Q", q, "n", len(j.get("items", [])))
+              for it in j.get("items", []):
+                  g = it.get("gridbox", {}).get("data", {})
+                  if "μπαν" in scrape.norm(g.get("fullTitle","")):
+                      print(json.dumps({k: g.get(k) for k in ("fullTitle","productId","price","lidlPlus","storeStartDate","storeEndDate","keyfacts","title")}, ensure_ascii=False))
+              print("PARSED", json.dumps(scrape.lidl(q)[:5], ensure_ascii=False))
+          PY
