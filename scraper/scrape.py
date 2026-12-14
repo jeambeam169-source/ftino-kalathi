@@ -90,7 +90,12 @@ def mymarket(q):
             continue
         w = re.search(r'price-whole">\s*([\d.]+)\s*<', part)
         f = re.search(r'price-fraction">\s*(\d+)\s*<', part)
-        m = re.search(r'measure-label-wrapper">\s*<span[^>]*>([^<]+)</span>', part)
+        # ετικέτες: «Βασική τιμή» (πριν την έκπτωση), «Τιμή κιλού/λίτρου», «Χαμηλότερη τιμή 30 ημερών»
+        m = None
+        for val, lab in re.findall(r'measure-label-wrapper[^"]*">\s*<span[^>]*>([^<]+)</span>\s*<span[^>]*>([^<]+)</span>', part):
+            if norm(html.unescape(lab)).strip() in ("τιμη κιλου", "τιμη λιτρου"):
+                m = re.match(r"(.*)", val)
+                break
         u = re.search(r'<a href="(https://www\.mymarket\.gr/[^"]+)"', part)
         r = found.setdefault(d["id"], {"name": html.unescape(d["name"]), "price": None, "unit": None, "url": ""})
         if w and r["price"] is None:
