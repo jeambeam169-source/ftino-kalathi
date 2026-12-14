@@ -2,6 +2,8 @@
 """Τραβάει τιμές από ΑΒ, My Market και Lidl για τη λίστα προϊόντων items.py
 και γράφει prices.json για τη σελίδα."""
 import json, re, html, time, sys, unicodedata, urllib.parse, urllib.request, datetime
+from zoneinfo import ZoneInfo
+ATH = ZoneInfo("Europe/Athens")
 from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, __file__.rsplit('/', 1)[0])
 from items import ITEMS
@@ -108,6 +110,31 @@ def mymarket(q):
     return out
 
 # ---------- Lidl ----------
+def lidl_unit(bp, first=False):
+    """"1 Kg = Από 0,80 € σε 0,64€" -> τιμή κιλού/λίτρου (τελευταία ή πρώτη τιμή)."""
+    bp = bp.get("text") if isinstance(bp, dict) else bp
+    if not bp:
+        return None
+    vals = re.findall(r"(\d+(?:[.,]\d+)?)\s*€", bp)
+    if not vals:
+        return None
+    unit = num(vals[0] if first else vals[-1])
+    m = re.match(r"\s*(\d+(?:[.,]\d+)?)\s*(kg|l|lt|g|ml)", bp, re.I)
+    if m and m.group(2).lower() in ("g", "ml"):
+        unit = unit * 1000 / num(m.group(1))
+    return round(unit, 2)
+
+def lidl_date(v):
+    """unix ή ISO -> 'ΗΗ/ΜΜ' ώρα Ελλάδας."""
+    try:
+        if isinstance(v, (int, float)):
+            d = datetime.datetime.fromtimestamp(v, datetime.timezone.utc)
+        else:
+            d = datetime.datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+        return d.astimezone(ATH).strftime("%d/%m")
+    except Exception:
+        return None
+
 def lidl(q):
     t = get("https://www.lidl-hellas.gr/q/api/search?locale=el_GR&assortment=GR&version=v2.0.0&fetchsize=50&q="
             + urllib.parse.quote(q))
@@ -119,20 +146,32 @@ def lidl(q):
     for it in items:
         g = it.get("gridbox", {}).get("data", {})
         p = g.get("price") or {}
-        if not p.get("price"):
+        lp = (g.get("lidlPlus") or [{}])[0].get("price") or {}
+        # λεπτομέρειες Lidl Plus (παλιά τιμή, λήξη) από regionsPrices
+        lpx = {}
+        for rp in (g.get("regionsPrices") or {}).values():
+            lpx = ((rp or {}).get("currentLidlPlusPrice") or {}).get("price") or {}
+            if lpx:
+                break
+        r = None
+        if p.get("price"):
+            r = {"price": p["price"], "unit": lidl_unit(p.get("basePrice"))}
+            if p.get("oldPrice") and p["oldPrice"] > p["price"]:
+                d = p.get("discount") or {}
+                r["promo"] = {"old": p["oldPrice"], "pct": d.get("percentageDiscount"),
+                              "until": lidl_date(g.get("storeEndDate"))}
+        elif lp.get("price"):
+            # μόνο τιμή Lidl Plus: κανονική = η «παλιά» τιμή της προσφοράς
+            old = lpx.get("oldPrice") or (lpx.get("discount") or {}).get("deletedPrice")
+            if old:
+                r = {"price": old, "unit": lidl_unit(lp.get("basePrice"), first=True)}
+        if not r:
             continue
-        bp = p.get("basePrice")
-        bp = bp.get("text") if isinstance(bp, dict) else bp
-        unit = None
-        if bp:  # "1 Kg = Από 0,80 € σε 0,64€" -> τελευταία τιμή
-            vals = re.findall(r"(\d+(?:[.,]\d+)?)\s*€", bp)
-            if vals:
-                unit = num(vals[-1])
-                m = re.match(r"\s*(\d+(?:[.,]\d+)?)\s*(kg|l|lt|g|ml)", bp, re.I)
-                if m and m.group(2).lower() in ("g", "ml"):
-                    unit = unit * 1000 / num(m.group(1))
-        out.append({"name": g.get("fullTitle", ""), "price": p["price"], "unit": unit,
-                    "url": "https://www.lidl-hellas.gr" + (g.get("canonicalUrl") or "")})
+        if lp.get("price") and lp["price"] < r["price"]:
+            r["plus"] = {"price": lp["price"], "unit": lidl_unit(lp.get("basePrice")),
+                         "limit": lp.get("prefix") or None, "until": lidl_date(lpx.get("endDate"))}
+        r.update({"name": g.get("fullTitle", ""), "url": "https://www.lidl-hellas.gr" + (g.get("canonicalUrl") or "")})
+        out.append(r)
     return out
 
 STORES = {"ab": ab, "mymarket": mymarket, "lidl": lidl}
@@ -168,6 +207,8 @@ def match(item, prods):
                 if s:
                     p["unit"] = round(p["price"] / s, 2)
             p["cmp"] = p["unit"]
+        if p.get("plus") and p["cmp"]:
+            p["plus"] = dict(p["plus"], cmp=round(p["cmp"] * p["plus"]["price"] / p["price"], 3 if per in COUNT_RE else 2))
         if p["cmp"]:
             res.append(p)
     res.sort(key=lambda p: p["cmp"])

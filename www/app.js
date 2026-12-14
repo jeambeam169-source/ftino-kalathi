@@ -111,6 +111,8 @@ function renderSum() {
 }
 
 // ---------- κάρτα προϊόντος ----------
+const promoTag = b => b.promo ? ` <span class="pr">${b.promo.pct ? '−' + b.promo.pct + '%' : 'Προσφορά'}${b.promo.until ? ' έως ' + esc(b.promo.until) : ''}</span>` : '';
+const plusLine = (b, u) => b.plus ? `<br><span class="lp">Lidl Plus: ${eur(b.plus.price)}${b.plus.cmp ? ' (' + eur(b.plus.cmp) + u.slice(1) + ')' : ''}${b.plus.limit ? ' · ' + esc(b.plus.limit.toLowerCase()) : ''}${b.plus.until ? ' · έως ' + esc(b.plus.until) : ''}</span>` : '';
 function card(it) {
   const q = S.list[it.id] || 0, inList = view === 'list', stores = inList ? shopStores() : ST.map(s => s.k);
   const w = winner(it, stores), u = PER[it.per] || '€', done = inList && S.cart[it.id];
@@ -119,7 +121,7 @@ function card(it) {
     if (s.k === 'sk' && !(it.offers && it.offers.sk && it.offers.sk.length)) return `<div class="o${win}"><span class="s" style="color:${s.c}">${s.n}</span><span class="p">Τιμή από ράφι/φυλλάδιο (${u})</span><span class="v"><input inputmode="decimal" data-sk="${esc(it.id)}" value="${esc(S.sk[it.id] ?? '')}" aria-label="Τιμή Σκλαβενίτη"></span></div>`;
     const b = best(it, s.k);
     if (!b) return `<div class="o"><span class="s" style="color:${s.c}">${s.n}</span><span class="p no">Δεν βρέθηκε online</span><span class="v no">—</span></div>`;
-    return `<div class="o${win}"><span class="s" style="color:${s.c}">${s.n}</span><span class="p"><a href="${esc(b.url)}" target="_blank" rel="noopener">${esc(b.name)}</a> · ${eur(b.price)}${b.stale ? ' · παλιά τιμή' : ''}</span><span class="v">${eur(b.cmp)}</span></div>`;
+    return `<div class="o${win}"><span class="s" style="color:${s.c}">${s.n}</span><span class="p"><a href="${esc(b.url)}" target="_blank" rel="noopener">${esc(b.name)}</a> · ${eur(b.price)}${promoTag(b)}${b.stale ? ' · παλιά τιμή' : ''}${plusLine(b, u)}</span><span class="v">${eur(b.cmp)}</span></div>`;
   }).join('');
   const ch = change(bestSeries(it.id));
   const trend = ch && Math.abs(ch.pct) >= 1 ? `<div class="trend">Σε ${ch.days} ${ch.days === 1 ? 'μέρα' : 'μέρες'}: <span class="${ch.pct > 0 ? 'up' : 'down'}">${ch.pct > 0 ? '▲' : '▼'} ${Math.abs(ch.pct).toFixed(0)}%</span> (${eur(ch.from)} → ${eur(ch.to)})</div>` : '';

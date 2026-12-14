@@ -47,6 +47,8 @@ h2{font-size:19px;margin:20px 0 8px}
 .o.win .v{color:var(--win)}
 .o.win .v::before{content:"★ ";font-size:12px}
 .o .no{color:var(--mute);font-weight:500}
+.o .pr{display:inline-block;margin-left:4px;padding:0 5px;border-radius:4px;background:#e60a14;color:#fff;font-size:11px;font-weight:700}
+.o .lp{display:inline-block;margin-top:2px;padding:0 5px;border-radius:4px;background:#ffd400;color:#0050aa;font-size:12px;font-weight:700}
 .o input{width:5.6em;min-height:40px;padding:4px 8px;text-align:right;background:var(--bg)}
 .trend{font-size:13px;padding:0 12px 6px;color:var(--mute)}
 .up{color:var(--up);font-weight:700}.down{color:var(--win);font-weight:700}
