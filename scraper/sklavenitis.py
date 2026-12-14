@@ -26,8 +26,13 @@ def sklavenitis(q):
             continue
         # «Τιμή αναγωγής» = τιμή ανά κιλό/λίτρο όπως τη δίνει το site
         u = re.search(r'priceAnagogis">.*?priceContainer__price">.*?</span>\s*([\d.,]+)\s*€', part, re.S)
+        unit = scrape.num(u.group(1)) if u else None
+        # χύμα (φρούτα, λαχανικά κλπ): η τιμή είναι ήδη «/κιλό» και δεν έχει τιμή αναγωγής
+        sf = re.search(r'data-price="[\d.,]+"[^>]*>.{0,300}?class="suffix">([^<]*)<', part, re.S)
+        if unit is None and sf and scrape.norm(html.unescape(sf.group(1))).strip(" /.") in ("κιλο", "λιτρο"):
+            unit = scrape.num(p.group(1))
         out.append({"name": html.unescape(a.group(2)), "price": scrape.num(p.group(1)),
-                    "unit": scrape.num(u.group(1)) if u else None,
+                    "unit": unit,
                     "url": "https://www.sklavenitis.gr" + a.group(1)})
     return out
 
