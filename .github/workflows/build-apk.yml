@@ -37,6 +37,9 @@ jobs:
       - name: Bundle latest prices as offline fallback
         run: cp data/prices.json data/history.json www/data/
 
+      - name: Capacitor JS (registerPlugin) for the plain-script web code
+        run: cp node_modules/@capacitor/core/dist/capacitor.js www/capacitor.js
+
       - name: Sync web code into Android
         run: npx cap sync android
 
