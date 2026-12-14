@@ -219,7 +219,7 @@ def match(item, prods):
         if p["cmp"]:
             res.append(p)
     res.sort(key=lambda p: p["cmp"])
-    return res[:4]
+    return res
 
 def run():
     jobs = [(it, s) for it in ITEMS for s in STORES]
@@ -227,11 +227,16 @@ def run():
         it, s = j
         return it["id"], s, match(it, STORES[s](it["q"]))
     data = {it["id"]: {} for it in ITEMS}
+    soon = {it["id"]: {} for it in ITEMS}
     with ThreadPoolExecutor(6) as ex:
         for iid, s, res in ex.map(work, jobs):
-            data[iid][s] = res
+            # προσφορές που δεν ξεκίνησαν: μόνο σημείωση, όχι στη σύγκριση
+            data[iid][s] = [p for p in res if not p.get("from")][:4]
+            later = [p for p in res if p.get("from")]
+            if later:
+                soon[iid][s] = later[:1]
     out = {"updated": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
-           "items": [{k: it[k] for k in ("id", "name", "cat", "per")} | {"offers": data[it["id"]]} for it in ITEMS]}
+           "items": [{k: it[k] for k in ("id", "name", "cat", "per")} | {"offers": data[it["id"]]} | ({"soon": soon[it["id"]]} if soon[it["id"]] else {}) for it in ITEMS]}
     path = sys.argv[1] if len(sys.argv) > 1 else __file__.rsplit("/", 1)[0] + "/prices.json"
     json.dump(out, open(path, "w", encoding="utf8"), ensure_ascii=False)
     for it in out["items"]:
