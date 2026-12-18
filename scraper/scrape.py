@@ -2,8 +2,11 @@
 """Τραβάει τιμές από ΑΒ, My Market και Lidl για τη λίστα προϊόντων items.py
 και γράφει prices.json για τη σελίδα."""
 import json, re, html, time, sys, unicodedata, urllib.parse, urllib.request, datetime
-from zoneinfo import ZoneInfo
-ATH = ZoneInfo("Europe/Athens")
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+try:
+    ATH = ZoneInfo("Europe/Athens")
+except ZoneInfoNotFoundError:  # Windows χωρίς το πακέτο tzdata: τοπική ώρα του υπολογιστή
+    ATH = None
 from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, __file__.rsplit('/', 1)[0])
 from items import ITEMS
