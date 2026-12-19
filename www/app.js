@@ -1,7 +1,7 @@
 {
 // ---------- βασικά ----------
-const ST = [{k:'ab',n:'ΑΒ',c:'var(--ab)'},{k:'mymarket',n:'My Market',c:'var(--mm)'},{k:'lidl',n:'Lidl',c:'var(--li)'},{k:'sk',n:'Σκλαβενίτης',c:'var(--sk)'}];
-const ONLINE = ['ab','mymarket','lidl'];
+const ST = [{k:'ab',n:'ΑΒ',c:'var(--ab)'},{k:'mymarket',n:'My Market',c:'var(--mm)'},{k:'lidl',n:'Lidl',c:'var(--li)'},{k:'masoutis',n:'Μασούτης',c:'var(--ms)'},{k:'sk',n:'Σκλαβενίτης',c:'var(--sk)'}];
+const ONLINE = ['ab','mymarket','lidl','masoutis'];
 const PER = {kg:'€/κιλό',lt:'€/λίτρο','τεμ':'€/τεμ.',wash:'€/μεζούρα',roll:'€/ρολό'};
 const QU = {kg:'κιλά',lt:'λίτρα','τεμ':'τεμ.',wash:'μεζούρες',roll:'ρολά'};
 const STEP = {kg:.5,lt:1,'τεμ':1,wash:10,roll:4};
@@ -254,6 +254,14 @@ const SEARCH = {
       if (bp) { const v = [...String(bp).matchAll(/(\d+(?:[.,]\d+)?)\s*€/g)]; if (v.length) { unit = num(v[v.length - 1][1]); const m = String(bp).match(/^\s*(\d+(?:[.,]\d+)?)\s*(kg|l|lt|g|ml)/i); if (m && /^(g|ml)$/i.test(m[2])) unit = unit * 1000 / num(m[1]); } }
       return {name: g.fullTitle || '', price: p.price, unit, url: 'https://www.lidl-hellas.gr' + (g.canonicalUrl || '')}; }).filter(Boolean);
   },
+  async masoutis(q) {
+    const API = 'https://www.masoutis.gr/api/eshop/';
+    const c = await (await fetch(API + 'GetCred', {headers:{'Content-Type':'application/json'}})).json();
+    const body = JSON.stringify({PassKey:'Sc@NnSh0p', Itemcode:q, ItemDescr:'0', IfWeight:'1', ServiceResponse:'', Token:'', Zip:'', BrandName:'', TeamId:'', ExtraFilter:''});
+    const j = await (await fetch(API + 'SearchAllItemsWithCouponsV2', {method:'POST', headers:{'Content-Type':'application/json', Uid:String(c.Uid), Usl:String(c.Usl), Key:String(c.Key)}, body})).json();
+    return (Array.isArray(j) ? j : []).map(p => { const price = num(p.PosPrice) || num(p.StartPrice); if (!price) return null;
+      return {name: String(p.ItemDescr || '').replace(/\s+/g, ' ').trim().replace(/\.$/, ''), price, unit: unitLabel(p.ItemVolume), url: p.ItemDescrLink || ''}; }).filter(Boolean);
+  },
 };
 function withCmp(p, per) {
   let cmp = null;
@@ -345,7 +353,7 @@ async function start(quiet) {
     [data, hist, sk] = await Promise.all([getJSON('prices.json'), getJSON('history.json').catch(() => null), getJSON('sk.json').catch(() => null)]);
     // Τιμές Σκλαβενίτη: έρχονται χωριστά (τις ανεβάζει ο υπολογιστής κάθε πρωί)
     if (sk && sk.items) for (const it of data.items) if (sk.items[it.id]) it.offers.sk = sk.items[it.id];
-    $('upd').textContent = `Τιμές ${data.updated} · ΑΒ, My Market, Lidl online · Σκλαβενίτης ${sk && sk.updated ? sk.updated : 'χειροκίνητα'}`;
+    $('upd').textContent = `Τιμές ${data.updated} · ΑΒ, My Market, Lidl, Μασούτης online · Σκλαβενίτης ${sk && sk.updated ? sk.updated : 'χειροκίνητα'}`;
     if (!quiet) render(); else if (!draft && !openAlert) render();
   } catch(e) {
     $('out').innerHTML = '<p class="empty">Δεν φόρτωσαν οι τιμές. Έλεγξε τη σύνδεση και ξανάνοιξε το app.</p>';

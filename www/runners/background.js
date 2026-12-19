@@ -10,7 +10,7 @@ function kv(key, def) {
   }
 }
 
-const STORES = { ab: 'ΑΒ', mymarket: 'My Market', lidl: 'Lidl' };
+const STORES = { ab: 'ΑΒ', mymarket: 'My Market', lidl: 'Lidl', masoutis: 'Μασούτης' };
 const UNIT = { kg: '€/κιλό', lt: '€/λίτρο', 'τεμ': '€/τεμ.', wash: '€/μεζούρα', roll: '€/ρολό' };
 
 async function check() {

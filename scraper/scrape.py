@@ -189,14 +189,56 @@ def lidl(q):
         out.append(r)
     return out
 
-STORES = {"ab": ab, "mymarket": mymarket, "lidl": lidl}
+# ---------- Μασούτης ----------
+# Το site δίνει πρώτα κλειδί επισκέπτη (GetCred) και μετά ψάχνει με αυτό.
+MS_API = "https://www.masoutis.gr/api/eshop/"
+_ms_cred = {}
+
+def masoutis_cred(fresh=False):
+    if fresh or not _ms_cred:
+        c = json.loads(get(MS_API + "GetCred", headers={"Content-Type": "application/json"}) or "{}")
+        _ms_cred.clear()
+        _ms_cred.update({k: str(c.get(k, "")) for k in ("Uid", "Usl", "Key")})
+    return _ms_cred
+
+def masoutis(q):
+    body = json.dumps({"PassKey": "Sc@NnSh0p", "Itemcode": q, "ItemDescr": "0", "IfWeight": "1", "ServiceResponse": "",
+                       "Token": "", "Zip": "", "BrandName": "", "TeamId": "", "ExtraFilter": ""}).encode()
+    prods = None
+    for fresh in (False, True):
+        h = {"Content-Type": "application/json"}
+        h.update(masoutis_cred(fresh))
+        try:
+            prods = json.loads(get(MS_API + "SearchAllItemsWithCouponsV2", body, h) or "null")
+            if isinstance(prods, list):
+                break
+        except Exception:
+            prods = None
+    out = []
+    for p in prods or []:
+        try:
+            start, pos = float(p.get("StartPrice") or 0), float(p.get("PosPrice") or 0)
+        except (TypeError, ValueError):
+            continue
+        price = pos or start
+        if not price or not p.get("ItemDescr"):
+            continue
+        unit = unit_from_label(p.get("ItemVolume"))
+        r = {"name": " ".join(p["ItemDescr"].split()).rstrip("."), "price": price, "unit": unit,
+             "url": p.get("ItemDescrLink") or ""}
+        if start and pos and pos < start - 0.004:
+            r["promo"] = {"pct": round((1 - pos / start) * 100)}
+        out.append(r)
+    return out
+
+STORES = {"ab": ab, "mymarket": mymarket, "lidl": lidl, "masoutis": masoutis}
 
 def has(n, tok):
     if tok.endswith("!"):
         return re.search(r"(?<!\w)" + re.escape(tok[:-1]) + r"(?!\w)", n) is not None
     return tok in n
 
-COUNT_RE = {"wash": r"(\d+)\s*(?:μεζ|μεζουρ|πλυσ|wash)", "roll": r"(\d+)\s*ρολ"}
+COUNT_RE = {"wash": r"(\d+)\s*(?:μεζ|μεζουρ|πλυσ|wash|mez)", "roll": r"(\d+)\s*(?:ρολ|τεμ)"}
 
 def match(item, prods):
     inc = [norm(x) for x in item.get("inc", [])]
@@ -233,6 +275,9 @@ def run():
     jobs = [(it, s) for it in ITEMS for s in STORES]
     def work(j):
         it, s = j
+        if s == "masoutis":
+            it = dict(it, inc=it.get("ms_inc", it.get("inc", [])))
+            return it["id"], s, match(it, STORES[s](it.get("ms_q", it["q"])))
         return it["id"], s, match(it, STORES[s](it["q"]))
     data = {it["id"]: {} for it in ITEMS}
     soon = {it["id"]: {} for it in ITEMS}

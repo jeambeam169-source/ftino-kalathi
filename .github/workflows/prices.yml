@@ -29,7 +29,7 @@ jobs:
           import json, sys
           d = json.load(open('/tmp/prices.json', encoding='utf8'))
           pairs = sum(1 for it in d['items'] for o in it['offers'].values() if o)
-          per = {s: sum(1 for it in d['items'] if it['offers'].get(s)) for s in ('ab', 'mymarket', 'lidl')}
+          per = {s: sum(1 for it in d['items'] if it['offers'].get(s)) for s in ('ab', 'mymarket', 'lidl', 'masoutis')}
           print('pairs', pairs, per)
           if pairs < 80 or not per['ab'] or not per['mymarket']:
               sys.exit('Too few prices, keeping yesterday\'s data')

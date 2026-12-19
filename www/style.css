@@ -1,7 +1,7 @@
 :root{color-scheme:light dark;
 --bg:light-dark(#fbfaf7,#141210);--card:light-dark(#fff,#1f1c19);--ink:light-dark(#1b1714,#f3eee8);--mute:light-dark(#6b625a,#a99f95);--line:light-dark(#e7e1d9,#35302b);
 --top:light-dark(#b3261e,#7a1a14);--acc:#ffd23f;--win:light-dark(#0f7a3d,#4fd28a);--up:light-dark(#b3261e,#ff7b72);
---ab:#1f5fbf;--mm:#e0661a;--li:#0a8a8a;--sk:#8a3fb3}
+--ab:#1f5fbf;--mm:#e0661a;--li:#0a8a8a;--sk:#8a3fb3;--ms:#c8102e}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent}
 .w{max-width:1000px;margin:0 auto;padding:0 16px}
