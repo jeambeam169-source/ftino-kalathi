@@ -23,7 +23,7 @@ let S = {
   targets: load('k-targets', {}), custom: load('k-custom', []), shop: load('k-shop', 'all'),
   shelf: load('k-shelf', []), place: load('k-place', ''),
 };
-let view = 'all', query = '', openAlert = null, draft = null, scan = null;
+let view = 'all', query = '', openAlert = null, draft = null, scan = null, live = null, liveT = null;
 const persist = () => { for (const k of ['list','fav','cart','sk','targets','custom','shop','shelf','place']) save('k-'+k, S[k]); };
 
 function toast(msg) {
@@ -159,8 +159,9 @@ function render() {
     tools.innerHTML = `<input class="search" id="q" type="search" placeholder="Αναζήτηση προϊόντος…" value="${esc(query)}" aria-label="Αναζήτηση">
       <div class="row"><button class="btn" id="favadd">Βάλε τα ★ στη λίστα</button></div>
       ${S.fav.length ? '' : '<p class="note">Πάτα το ☆ σε όσα ψωνίζεις συχνά για να βγαίνουν πρώτα.</p>'}`;
-    const items = allItems().filter(match);
-    out.innerHTML = items.length ? group(items) : '<p class="empty">Δεν βρέθηκε προϊόν. Πρόσθεσέ το από «Δικά μου».</p>';
+    const items = allItems().filter(match), qt = query.trim();
+    out.innerHTML = (items.length ? group(items) : '')
+      + (live && live.q === qt ? liveView() : qt.length >= 3 ? `<div class="row"><button class="btn" id="livego">Ψάξε «${esc(qt)}» σε όλα τα καταστήματα</button></div>` : items.length ? '' : '<p class="empty">Δεν βρέθηκε προϊόν.</p>');
   } else if (view === 'list') {
     const items = allItems().filter(i => S.list[i.id] > 0);
     tools.innerHTML = `<div class="chips" role="group" aria-label="Ψωνίζω στο">${[{k:'all',n:'Όλα'}].concat(ST).map(s => `<button data-shop="${s.k}" aria-pressed="${S.shop === s.k}">${s.n}</button>`).join('')}</div>`
@@ -201,11 +202,39 @@ function changesView() {
     + `<div class="box"><h3>Ακρίβυναν</h3>${up.length ? up.map(line).join('') : '<p class="note">Τίποτα.</p>'}</div>`;
 }
 
+// ---------- αναζήτηση σε όλα τα καταστήματα από την αρχική ----------
+function liveView() {
+  if (live.error) return `<p class="note">${esc(live.error)}</p>`;
+  if (live.loading) return `<p class="note">Ψάχνω «${esc(live.q)}» σε ΑΒ, My Market, Lidl, Μασούτη…</p>`;
+  const line = (s, p, i) => `<div class="mv"><span>${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.name)}</a>` : esc(p.name)}<small>${eur(p.price)}</small></span><button class="btn" data-ladd="${s}:${i}">Πρόσθεσε</button></div>`;
+  const any = ONLINE.some(s => (live.out[s] || []).length);
+  return `<h2>Στα καταστήματα</h2>` + (any ? ONLINE.map(s => `<div class="box"><h3 style="color:${ST.find(x => x.k === s).c}">${ST.find(x => x.k === s).n}</h3>`
+    + ((live.out[s] || []).length ? live.out[s].slice(0, 5).map((p, i) => line(s, p, i)).join('') : '<p class="note">Δεν βρέθηκε.</p>') + '</div>').join('')
+    : `<p class="empty">Δεν βρέθηκε «${esc(live.q)}» σε κανένα κατάστημα.</p>`);
+}
+const guessPer = n => /\d\s*(ml|lt|l|λιτ)\b/i.test(n) ? 'lt' : /\d\s*(kg|κιλ|gr|g|γρ)/i.test(n) ? 'kg' : 'τεμ';
+function renderKeep() {
+  const a = document.activeElement, keep = a && a.id === 'q', pos = keep ? a.selectionStart : 0;
+  render(); if (keep) { const q = $('q'); if (q) { q.focus(); q.setSelectionRange(pos, pos); } }
+}
+async function runLive(q) {
+  if (!q) return;
+  if (!isNative) { live = {q, error: 'Η αναζήτηση στα καταστήματα δουλεύει μόνο μέσα στο app στο κινητό.'}; renderKeep(); return; }
+  live = {q, loading: true}; renderKeep();
+  const {out, errs} = await liveSearch(q, 'τεμ');
+  if (!live || live.q !== q) return;   // άλλαξε η αναζήτηση στο μεταξύ
+  // κράτα μόνο όσα έχουν κάποια λέξη της αναζήτησης (το Lidl φέρνει και άσχετα)
+  const words = norm(q).split(/\s+/).filter(w => w.length >= 3).map(w => w.slice(0, Math.max(3, w.length - 2)));
+  if (words.length) for (const s of ONLINE) out[s] = (out[s] || []).filter(p => { const n = norm(p.name); return words.some(w => n.includes(w)); });
+  live = {q, out}; renderKeep();
+  if (errs.length) toast('Δεν απάντησε: ' + errs.map(s => ST.find(x => x.k === s).n).join(', '));
+}
+
 // ---------- δικά μου προϊόντα (ζωντανή αναζήτηση στα sites) ----------
 function mineView() {
   const list = S.custom.length ? S.custom.map(card).join('') : '<p class="note">Δεν έχεις προσθέσει ακόμα δικά σου προϊόντα.</p>';
   let res = '';
-  if (draft && draft.loading) res = '<p class="note">Ψάχνω σε ΑΒ, My Market, Lidl…</p>';
+  if (draft && draft.loading) res = '<p class="note">Ψάχνω σε ΑΒ, My Market, Lidl, Μασούτη…</p>';
   else if (draft && draft.results) {
     res = ONLINE.map(s => { const r = draft.results[s] || [];
       return `<h3>${ST.find(x => x.k === s).n}</h3><div class="res">` + (r.length ? r.slice(0, 8).map((p, i) => `<label><input type="radio" name="pick-${s}" value="${i}" ${draft.pick[s] === i ? 'checked' : ''}><span>${esc(p.name)}<br><small>${eur(p.price)}${p.cmp ? ' · ' + eur(p.cmp) + PER[draft.per].slice(1) : ''}</small></span><span></span></label>`).join('') + `<label><input type="radio" name="pick-${s}" value="-1" ${draft.pick[s] == null ? 'checked' : ''}><span>Κανένα από αυτά</span><span></span></label>` : '<p class="note">Δεν βρέθηκε τίποτα.</p>') + '</div>'; }).join('')
@@ -457,6 +486,17 @@ document.addEventListener('click', async e => {
     if (errs.length) toast('Δεν απάντησε: ' + errs.map(s => ST.find(x => x.k === s).n).join(', '));
     return;
   }
+  if (b.id === 'livego') { await runLive(query.trim()); return; }
+  if (d.ladd) {
+    const [s, i] = d.ladd.split(':'), p = live && live.out[s] && live.out[s][+i]; if (!p) return;
+    const per = guessPer(p.name), results = {}, pick = {};
+    // ετοιμάζει τη φόρμα «Δικά μου» με τα ίδια αποτελέσματα, για να διαλέξεις και από τα άλλα καταστήματα
+    for (const k of ONLINE) results[k] = (live.out[k] || []).map(x => withCmp(x, per)).slice(0, 8).sort((a, b) => (a.cmp == null) - (b.cmp == null) || (a.cmp ?? a.price) - (b.cmp ?? b.price));
+    pick[s] = results[s].findIndex(x => x.url === p.url && x.name === p.name);
+    draft = {name: p.name, q: live.q, per, loading: false, results, pick};
+    view = 'mine'; query = ''; live = null; render(); scrollTo(0, 0);
+    toast('Διάλεξε το ίδιο προϊόν και στα άλλα καταστήματα, αν το έχουν, και πάτα «Αποθήκευση».'); return;
+  }
   if (b.id === 'csave') {
     const offers = {};
     for (const s of ONLINE) { const el = document.querySelector(`input[name="pick-${s}"]:checked`), i = el ? +el.value : -1; if (i >= 0 && draft.results[s][i] && draft.results[s][i].cmp) offers[s] = [draft.results[s][i]]; }
@@ -470,7 +510,15 @@ document.addEventListener('change', e => {
   const v = e.target.value.trim(); if (v) S.sk[id] = v; else delete S.sk[id]; persist(); render();
 });
 document.addEventListener('input', e => {
-  if (e.target.id === 'q') { query = e.target.value; const pos = e.target.selectionStart; render(); const q = $('q'); q.focus(); q.setSelectionRange(pos, pos); }
+  if (e.target.id === 'q') {
+    query = e.target.value; const pos = e.target.selectionStart, qt = query.trim();
+    if (live && live.q !== qt) live = null;
+    render(); const q = $('q'); q.focus(); q.setSelectionRange(pos, pos);
+    // αν δεν υπάρχει στα βασικά προϊόντα, ψάξε μόνο του στα καταστήματα όταν σταματήσεις να γράφεις
+    clearTimeout(liveT);
+    const qn = norm(qt);
+    if (qt.length >= 3 && !allItems().some(i => norm(i.name + ' ' + i.cat).includes(qn))) liveT = setTimeout(() => { if (query.trim() === qt) runLive(qt); }, 800);
+  }
   if (draft && ['cname','cq'].includes(e.target.id)) draft[e.target.id === 'cname' ? 'name' : 'q'] = e.target.value;
 });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) start(true); });
