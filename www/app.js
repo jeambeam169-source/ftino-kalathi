@@ -160,8 +160,9 @@ function render() {
       <div class="row"><button class="btn" id="favadd">Βάλε τα ★ στη λίστα</button></div>
       ${S.fav.length ? '' : '<p class="note">Πάτα το ☆ σε όσα ψωνίζεις συχνά για να βγαίνουν πρώτα.</p>'}`;
     const items = allItems().filter(match), qt = query.trim();
-    out.innerHTML = (items.length ? group(items) : '')
-      + (live && live.q === qt ? liveView() : qt.length >= 3 ? `<div class="row"><button class="btn" id="livego">Ψάξε «${esc(qt)}» σε όλα τα καταστήματα</button></div>` : items.length ? '' : '<p class="empty">Δεν βρέθηκε προϊόν.</p>');
+    // το κουμπί/αποτελέσματα των καταστημάτων πάνω από τη λίστα, για να φαίνονται χωρίς κύλιση
+    out.innerHTML = (live && live.q === qt ? liveView() : qt.length >= 3 ? `<div class="row"><button class="btn pri" id="livego">Ψάξε «${esc(qt)}» σε όλα τα καταστήματα</button></div>` : '')
+      + (items.length ? (live && live.q === qt ? '<h2>Στα βασικά προϊόντα</h2>' : '') + group(items) : live ? '' : '<p class="empty">Δεν βρέθηκε προϊόν.</p>');
   } else if (view === 'list') {
     const items = allItems().filter(i => S.list[i.id] > 0);
     tools.innerHTML = `<div class="chips" role="group" aria-label="Ψωνίζω στο">${[{k:'all',n:'Όλα'}].concat(ST).map(s => `<button data-shop="${s.k}" aria-pressed="${S.shop === s.k}">${s.n}</button>`).join('')}</div>`
