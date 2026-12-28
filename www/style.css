@@ -70,6 +70,14 @@ svg.spark{width:100%;height:56px;display:block}
 .chips{display:flex;gap:6px;overflow-x:auto;padding:8px 0}
 .chips button{flex:none;min-height:40px;padding:0 14px;border-radius:99px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:700 14px system-ui,sans-serif}
 .chips button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px;margin:8px 0 4px}
+.tile{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-height:112px;padding:12px;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--ink);font:16px/1.25 system-ui,sans-serif;text-align:left;cursor:pointer}
+.tile:active{border-color:var(--top)}
+.tile .em{font-size:32px;line-height:1.2}
+.tile small{color:var(--mute);font-size:13px;margin-top:auto}
+.crumb{margin:10px 0 4px}
+.crumb h2{margin:10px 0 4px}
+.subh{font-size:16px;margin:16px 0 8px}
 .form label{display:block;font-size:14px;font-weight:700;margin:10px 0 4px}
 .form input,.form select{width:100%}
 .res{display:grid;gap:4px;margin:6px 0 10px}

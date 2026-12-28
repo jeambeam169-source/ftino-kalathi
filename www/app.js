@@ -23,7 +23,7 @@ let S = {
   targets: load('k-targets', {}), custom: load('k-custom', []), shop: load('k-shop', 'all'),
   shelf: load('k-shelf', []), place: load('k-place', ''),
 };
-let view = 'all', query = '', openAlert = null, draft = null, scan = null, live = null, liveT = null;
+let view = 'all', nav = {main: null, sub: null}, query = '', openAlert = null, draft = null, scan = null, live = null, liveT = null;
 const persist = () => { for (const k of ['list','fav','cart','sk','targets','custom','shop','shelf','place']) save('k-'+k, S[k]); };
 
 function toast(msg) {
@@ -81,6 +81,55 @@ function spark(arr) {
   const X = x => 4 + (x - x0) / ((x1 - x0) || 1) * (W - 8), Y = y => H - 6 - (y - y0) / ((y1 - y0) || 1) * (H - 16);
   const d = pts.map((p, i) => (i ? 'L' : 'M') + X(p[0]).toFixed(1) + ' ' + Y(p[1]).toFixed(1)).join(' ');
   return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-label="Πορεία φθηνότερης τιμής"><path d="${d}" fill="none" stroke="var(--top)" stroke-width="2" vector-effect="non-scaling-stroke"/></svg><p class="note">Φθηνότερη τιμή: από ${eur(ys[0])} σε ${eur(ys[ys.length-1])} (${hist.dates[x0]} → ${hist.dates[x1]})</p>`;
+}
+
+// ---------- κατηγορίες ----------
+// Κατηγορία > υποκατηγορία, όπως στο posokanei. ids: τα προϊόντα από το scraper/items.py.
+// Νέο προϊόν που δεν είναι εδώ μπαίνει με βάση το cat του (CAT_MAIN), οπότε δεν χάνεται.
+const TREE = [
+  {n:'Τρόφιμα', i:'🛒', subs:[
+    {n:'Φρούτα', i:'🍎', ids:'bananas apples oranges lemons pears mandarins'},
+    {n:'Λαχανικά', i:'🥕', ids:'tomatoes potatoes onions cucumber carrots peppers zucchini lettuce'},
+    {n:'Γάλα, γιαούρτι & αυγά', i:'🥛', ids:'milk milk_lt milk_uht evap yog butter eggs'},
+    {n:'Τυριά', i:'🧀', ids:'feta gouda kasseri graviera kefalotyri'},
+    {n:'Κρέας & κοτόπουλο', i:'🥩', ids:'chicken chick_fil mince pork'},
+    {n:'Αλλαντικά', i:'🥓', ids:'ham zampon parizaki bacon'},
+    {n:'Ζυμαρικά, ρύζι & όσπρια', i:'🍝', ids:'spag pasta rice rice2 lentils beans'},
+    {n:'Βασικά μαγειρικής', i:'🧂', ids:'flour sugar oliveoil sunoil salt'},
+    {n:'Κονσέρβες', i:'🥫', ids:'tuna tomato'},
+    {n:'Ψωμί, πρωινό & σνακ', i:'🍞', ids:'toast cereal honey choco biscuits'},
+  ]},
+  {n:'Ποτά', i:'🥤', subs:[
+    {n:'Νερό, χυμοί & αναψυκτικά', i:'🥤', ids:'water juice cola'},
+    {n:'Καφές', i:'☕', ids:'coffee frappe filter'},
+    {n:'Μπύρες', i:'🍺', ids:'beer'},
+  ]},
+  {n:'Καθαριότητα', i:'🧽', subs:[
+    {n:'Χαρτικά', i:'🧻', ids:'toilet kitchen'},
+    {n:'Πλύσιμο ρούχων', i:'🧺', ids:'laundry softener'},
+    {n:'Κουζίνα & σπίτι', i:'🧽', ids:'dish bleach trash'},
+  ]},
+  {n:'Προσωπική φροντίδα', i:'🧴', subs:[
+    {n:'Στόμα & μαλλιά', i:'🧴', ids:'toothpaste shampoo'},
+  ]},
+];
+const CAT_MAIN = {'Ποτά':'Ποτά', 'Σπίτι':'Καθαριότητα', 'Δικά μου':'Δικά μου'};
+const PLACE = {};
+for (const m of TREE) for (const s of m.subs) for (const id of s.ids.split(' ')) PLACE[id] = {main:m.n, sub:s.n};
+const placeOf = it => PLACE[it.id] || {main: CAT_MAIN[it.cat] || 'Τρόφιμα', sub: it.cat};
+const matches = (it, qn) => { const p = placeOf(it); return norm([it.name, it.cat, p.main, p.sub].join(' ')).includes(qn); };
+const SPLIT = 10;   // κατηγορία με περισσότερα προϊόντα ανοίγει πρώτα υποκατηγορίες
+// κατηγορίες που έχουν προϊόντα, με τη σειρά του TREE: [{n, i, items, subs:[{n, i, items}]}]
+function catalog() {
+  const mains = TREE.map(m => ({n:m.n, i:m.i, items:[], subs:m.subs.map(s => ({n:s.n, i:s.i, items:[]}))}));
+  for (const it of allItems()) {
+    const p = placeOf(it);
+    let m = mains.find(x => x.n === p.main); if (!m) mains.push(m = {n:p.main, i:'📌', items:[], subs:[]});
+    let s = m.subs.find(x => x.n === p.sub); if (!s) m.subs.push(s = {n:p.sub, i:'📦', items:[]});
+    m.items.push(it); s.items.push(it);
+  }
+  for (const m of mains) m.subs = m.subs.filter(s => s.items.length);
+  return mains.filter(m => m.items.length);
 }
 
 // ---------- σύνολα ----------
@@ -144,24 +193,61 @@ function card(it) {
 }
 
 // ---------- προβολές ----------
+const favFirst = items => [...items].sort((a, b) => S.fav.includes(b.id) - S.fav.includes(a.id));
+const count = n => n + (n === 1 ? ' προϊόν' : ' προϊόντα');
+const tile = (x, attrs) => `<button class="tile" ${attrs}><span class="em" aria-hidden="true">${x.i}</span><b>${esc(x.n)}</b><small>${count(x.items.length)}</small></button>`;
+const crumb = (title, up) => `<div class="crumb"><button class="btn" id="up" aria-label="Πίσω: ${esc(up)}">‹ ${esc(up)}</button><h2>${esc(title)}</h2></div>`;
+// αρχική (πλακίδια) > κατηγορία > υποκατηγορία
+function browse() {
+  const cats = catalog(), m = cats.find(x => x.n === nav.main), s = m && m.subs.find(x => x.n === nav.sub);
+  if (!m) {
+    const fav = allItems().filter(i => S.fav.includes(i.id));
+    return `<h2>Κατηγορίες</h2><div class="tiles">${cats.map(x => tile(x, `data-main="${esc(x.n)}"`)).join('')}</div>`
+      + (fav.length ? '<h2>★ Συχνά</h2>' + fav.map(card).join('') : '');
+  }
+  if (s) return crumb(s.n, m.n)
+    + `<div class="chips" role="group" aria-label="Υποκατηγορίες">${m.subs.map(x => `<button data-sub="${esc(x.n)}" aria-pressed="${x === s}">${x.i} ${esc(x.n)}</button>`).join('')}</div>`
+    + favFirst(s.items).map(card).join('');
+  if (m.items.length > SPLIT && m.subs.length > 1) return crumb(m.n, 'Κατηγορίες')
+    + `<div class="tiles">${m.subs.map(x => tile(x, `data-sub="${esc(x.n)}"`)).join('')}</div>`;
+  return crumb(m.n, 'Κατηγορίες') + m.subs.map(x => (m.subs.length > 1 ? `<h3 class="subh">${x.i} ${esc(x.n)}</h3>` : '') + favFirst(x.items).map(card).join('')).join('');
+}
+// Κάθε άνοιγμα κατηγορίας μπαίνει στο ιστορικό, ώστε το «πίσω» του κινητού να ανεβαίνει ένα επίπεδο.
+const navState = (d, y = 0) => ({view, main: nav.main, sub: nav.sub, d, y});
+const depth = () => (history.state && history.state.d) || 0;
+function go(main, sub, replace) {
+  if (!replace) history.replaceState(navState(depth(), scrollY), '');
+  nav = {main, sub}; openAlert = null;
+  if (replace) history.replaceState(navState(depth()), ''); else history.pushState(navState(depth() + 1), '');
+  render(); scrollTo(0, 0);
+  const on = document.querySelector('#out .chips [aria-pressed=true]'); if (on) on.scrollIntoView({block: 'nearest', inline: 'center'});
+}
+window.addEventListener('popstate', e => {
+  if (camOn) closeCamera();
+  const st = e.state || {};
+  view = st.view || 'all'; nav = {main: st.main || null, sub: st.sub || null};
+  query = ''; live = null; openAlert = null;
+  if (data) { render(); scrollTo(0, st.y || 0); }
+});
+
 function group(items) {
   const fi = items.filter(i => S.fav.includes(i.id)), rest = items.filter(i => !S.fav.includes(i.id));
-  const cats = [...new Set(rest.map(i => i.cat))];
-  return (fi.length ? '<h2>★ Συχνά</h2>' + fi.map(card).join('') : '') + cats.map(c => `<h2>${esc(c)}</h2>` + rest.filter(i => i.cat === c).map(card).join('')).join('');
+  const cats = catalog().flatMap(m => m.subs).map(s => ({n: s.n, items: s.items.filter(i => rest.includes(i))})).filter(s => s.items.length);
+  return (fi.length ? '<h2>★ Συχνά</h2>' + fi.map(card).join('') : '') + cats.map(c => `<h2>${esc(c.n)}</h2>` + c.items.map(card).join('')).join('');
 }
 
 function render() {
   for (const b of document.querySelectorAll('.tabs button')) b.setAttribute('aria-selected', b.dataset.v === view);
-  const qn = norm(query.trim()), match = i => !qn || norm(i.name + ' ' + i.cat).includes(qn);
+  const qn = norm(query.trim()), home = !qn && !nav.main;
   const tools = $('tools'), out = $('out');
   renderAlerts();
   if (view === 'all') {
     tools.innerHTML = `<input class="search" id="q" type="search" placeholder="Αναζήτηση προϊόντος…" value="${esc(query)}" aria-label="Αναζήτηση">
-      <div class="row"><button class="btn" id="favadd">Βάλε τα ★ στη λίστα</button></div>
-      ${S.fav.length ? '' : '<p class="note">Πάτα το ☆ σε όσα ψωνίζεις συχνά για να βγαίνουν πρώτα.</p>'}`;
-    const items = allItems().filter(match), qt = query.trim();
+      ${!home ? '' : S.fav.length ? '<div class="row"><button class="btn" id="favadd">Βάλε τα ★ στη λίστα</button></div>' : '<p class="note">Πάτα το ☆ σε όσα ψωνίζεις συχνά για να βγαίνουν στην αρχική.</p>'}`;
+    const items = allItems().filter(i => matches(i, qn)), qt = query.trim();
     // το κουμπί/αποτελέσματα των καταστημάτων πάνω από τη λίστα, για να φαίνονται χωρίς κύλιση
-    out.innerHTML = (live && live.q === qt ? liveView() : qt.length >= 3 ? `<div class="row"><button class="btn pri" id="livego">Ψάξε «${esc(qt)}» σε όλα τα καταστήματα</button></div>` : '')
+    if (!qn) out.innerHTML = browse();
+    else out.innerHTML = (live && live.q === qt ? liveView() : qt.length >= 3 ? `<div class="row"><button class="btn pri" id="livego">Ψάξε «${esc(qt)}» σε όλα τα καταστήματα</button></div>` : '')
       + (items.length ? (live && live.q === qt ? '<h2>Στα βασικά προϊόντα</h2>' : '') + group(items) : live ? '' : '<p class="empty">Δεν βρέθηκε προϊόν.</p>');
   } else if (view === 'list') {
     const items = allItems().filter(i => S.list[i.id] > 0);
@@ -450,7 +536,10 @@ async function syncRunner(ask) {
 document.addEventListener('click', async e => {
   const b = e.target.closest('button'); if (!b) return;
   const d = b.dataset;
-  if (d.v) { view = d.v; openAlert = null; render(); scrollTo(0, 0); return; }
+  if (d.main) { go(d.main, null); return; }
+  if (d.sub) { go(nav.main, d.sub, !!nav.sub); return; }
+  if (b.id === 'up') { history.back(); return; }
+  if (d.v) { view = d.v; nav = {main: null, sub: null}; query = ''; live = null; openAlert = null; history.replaceState(navState(depth()), ''); render(); scrollTo(0, 0); return; }
   if (d.fav) { S.fav = S.fav.includes(d.fav) ? S.fav.filter(x => x !== d.fav) : [...S.fav, d.fav]; persist(); render(); return; }
   if (d.id) { const it = itemById(d.id), st = STEP[it.per] || 1; const v = +((S.list[d.id] || 0) + st * +d.d).toFixed(2);
     if (v <= 0) { delete S.list[d.id]; delete S.cart[d.id]; } else S.list[d.id] = v; persist(); render(); return; }
@@ -495,7 +584,7 @@ document.addEventListener('click', async e => {
     for (const k of ONLINE) results[k] = (live.out[k] || []).map(x => withCmp(x, per)).slice(0, 8).sort((a, b) => (a.cmp == null) - (b.cmp == null) || (a.cmp ?? a.price) - (b.cmp ?? b.price));
     pick[s] = results[s].findIndex(x => x.url === p.url && x.name === p.name);
     draft = {name: p.name, q: live.q, per, loading: false, results, pick};
-    view = 'mine'; query = ''; live = null; render(); scrollTo(0, 0);
+    view = 'mine'; query = ''; live = null; history.replaceState(navState(depth()), ''); render(); scrollTo(0, 0);
     toast('Διάλεξε το ίδιο προϊόν και στα άλλα καταστήματα, αν το έχουν, και πάτα «Αποθήκευση».'); return;
   }
   if (b.id === 'csave') {
@@ -518,7 +607,7 @@ document.addEventListener('input', e => {
     // αν δεν υπάρχει στα βασικά προϊόντα, ψάξε μόνο του στα καταστήματα όταν σταματήσεις να γράφεις
     clearTimeout(liveT);
     const qn = norm(qt);
-    if (qt.length >= 3 && !allItems().some(i => norm(i.name + ' ' + i.cat).includes(qn))) liveT = setTimeout(() => { if (query.trim() === qt) runLive(qt); }, 800);
+    if (qt.length >= 3 && !allItems().some(i => matches(i, qn))) liveT = setTimeout(() => { if (query.trim() === qt) runLive(qt); }, 800);
   }
   if (draft && ['cname','cq'].includes(e.target.id)) draft[e.target.id === 'cname' ? 'name' : 'q'] = e.target.value;
 });
@@ -538,5 +627,7 @@ async function start(quiet) {
   }
   refreshCustom();
 }
+history.scrollRestoration = 'manual';
+history.replaceState(navState(0), '');
 start(); syncRunner(false);
 }
