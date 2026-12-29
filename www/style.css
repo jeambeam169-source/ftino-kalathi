@@ -113,7 +113,7 @@ svg.spark{width:100%;height:56px;display:block}
 #toast{position:fixed;left:50%;bottom:calc(var(--sab) + 82px);transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-size:14px;opacity:0;pointer-events:none;transition:opacity .2s;max-width:90vw}
 #toast.show{opacity:1}
 #toast{z-index:9}
-main{padding-bottom:calc(var(--sab) + 110px)}
+main.w{padding-bottom:calc(var(--sab) + 110px)}
 :root{--sat:var(--safe-area-inset-top,env(safe-area-inset-top,0px));--sab:var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px))}
 /* λωρίδες πίσω από τη μπάρα κατάστασης και τα κουμπιά του Android, για να μην πέφτει πάνω τους το περιεχόμενο */
 body::before,body::after{content:"";position:fixed;left:0;right:0;z-index:7;pointer-events:none}
