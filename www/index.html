@@ -7,28 +7,30 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header>
-  <div class="w">
-    <h1>Φθηνό καλάθι</h1>
-    <p id="upd">Φόρτωση τιμών…</p>
-  </div>
-  <nav class="tabs w" role="tablist">
-    <button data-v="all" aria-selected="true">Προϊόντα</button>
-    <button data-v="list" aria-selected="false">Λίστα <span id="cnt">0</span></button>
-    <button data-v="changes" aria-selected="false">Αλλαγές</button>
-    <button data-v="mine" aria-selected="false">Νέο προϊόν</button>
-    <button data-v="scan" aria-selected="false">Σκάνερ</button>
-  </nav>
-</header>
-<section class="sum" id="sumwrap"><div class="w">
-  <div class="bars" id="bars"></div>
-  <p class="note" id="sumnote"></p>
-</div></section>
+<header><div class="w">
+  <h1>Φθηνό καλάθι</h1>
+  <p id="upd">Φόρτωση τιμών…</p>
+</div></header>
 <main class="w">
   <div id="alerts"></div>
+  <section class="sum hide" id="sumwrap">
+    <p class="big" id="sumbig"></p>
+    <p class="note" id="sumsub"></p>
+    <details><summary>Σύγκρινε τα καταστήματα</summary>
+      <div class="bars" id="bars"></div>
+      <p class="note" id="sumnote"></p>
+      <div id="plan"></div>
+    </details>
+  </section>
   <div id="tools"></div>
   <div id="out"></div>
 </main>
+<nav class="tabs" aria-label="Κύριο μενού">
+  <button data-v="all" aria-current="page"><i aria-hidden="true">🛒</i>Προϊόντα</button>
+  <button data-v="list"><i aria-hidden="true">📝</i>Λίστα<span id="cnt" hidden>0</span></button>
+  <button data-v="scan"><i aria-hidden="true">📷</i>Σκάνερ</button>
+  <button data-v="changes"><i aria-hidden="true">📈</i>Αλλαγές</button>
+</nav>
 <div class="barcode-scanner-modal" id="cam"><div class="aim"></div><p>Στόχευσε το barcode</p><button class="btn" id="camclose">Κλείσιμο</button></div>
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="capacitor.js"></script>
