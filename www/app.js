@@ -580,7 +580,7 @@ document.addEventListener('click', async e => {
   if (d.ladd) {
     const [s, i] = d.ladd.split(':'), p = live && live.out[s] && live.out[s][+i]; if (!p) return;
     const per = guessPer(p.name), results = {}, pick = {};
-    // ετοιμάζει τη φόρμα «Δικά μου» με τα ίδια αποτελέσματα, για να διαλέξεις και από τα άλλα καταστήματα
+    // ετοιμάζει τη φόρμα «Νέο προϊόν» με τα ίδια αποτελέσματα, για να διαλέξεις και από τα άλλα καταστήματα
     for (const k of ONLINE) results[k] = (live.out[k] || []).map(x => withCmp(x, per)).slice(0, 8).sort((a, b) => (a.cmp == null) - (b.cmp == null) || (a.cmp ?? a.price) - (b.cmp ?? b.price));
     pick[s] = results[s].findIndex(x => x.url === p.url && x.name === p.name);
     draft = {name: p.name, q: live.q, per, loading: false, results, pick};
