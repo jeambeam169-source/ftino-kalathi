@@ -4,6 +4,7 @@ const ST = [{k:'ab',n:'ΑΒ',c:'var(--ab)'},{k:'mymarket',n:'My Market',c:'var(-
 const ONLINE = ['ab','mymarket','lidl','masoutis'];
 const PER = {kg:'€/κιλό',lt:'€/λίτρο','τεμ':'€/τεμ.',wash:'€/μεζούρα',roll:'€/ρολό'};
 const QU = {kg:'κιλά',lt:'λίτρα','τεμ':'τεμ.',wash:'μεζούρες',roll:'ρολά'};
+const QTY = {kg:'κιλά',lt:'λίτρα','τεμ':'τεμ.',wash:'μεζ.',roll:'ρολά'}, QTY1 = {kg:'κιλό',lt:'λίτρο'};
 const STEP = {kg:.5,lt:1,'τεμ':1,wash:10,roll:4};
 const DATA_URL = (window.KALATHI_DATA_URL||'').includes('__') ? '' : window.KALATHI_DATA_URL;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -23,7 +24,7 @@ let S = {
   targets: load('k-targets', {}), custom: load('k-custom', []), shop: load('k-shop', 'all'),
   shelf: load('k-shelf', []), place: load('k-place', ''),
 };
-let view = 'all', nav = {main: null, sub: null}, query = '', openAlert = null, draft = null, scan = null, live = null, liveT = null;
+let view = 'all', nav = {main: null, sub: null}, query = '', openAlert = null, openCard = null, draft = null, scan = null, live = null, liveT = null;
 const persist = () => { for (const k of ['list','fav','cart','sk','targets','custom','shop','shelf','place']) save('k-'+k, S[k]); };
 
 function toast(msg) {
@@ -147,18 +148,25 @@ function totals() {
 }
 function renderSum() {
   const {t, n, split, by} = totals();
-  $('cnt').textContent = n;
-  const wrap = $('sumwrap');
-  if (!n || view === 'changes' || view === 'mine' || view === 'scan') { wrap.classList.add('hide'); return; }
-  wrap.classList.remove('hide');
+  $('cnt').textContent = n; $('cnt').hidden = !n;
+  $('sumwrap').classList.toggle('hide', !n || view !== 'list');
+  if (!n || view !== 'list') return;
   const full = ST.filter(s => t[s.k].miss === 0), max = Math.max(...ST.map(s => t[s.k].sum), .01);
-  const bk = full.length ? full.reduce((a, b) => t[a.k].sum <= t[b.k].sum ? a : b).k : null;
+  const bk = full.length ? full.reduce((a, b) => t[a.k].sum <= t[b.k].sum ? a : b) : null;
+  const one = S.shop !== 'all' && ST.find(s => s.k === S.shop), missing = k => t[k].miss ? `Δεν έχει τιμή για ${count(t[k].miss)}.` : 'Έχει τιμή για όλα.';
+  if (one) { $('sumbig').innerHTML = `${one.n}: <b>${eur(t[one.k].sum)}</b>`; $('sumsub').textContent = missing(one.k); }
+  else if (bk) {
+    $('sumbig').innerHTML = `Φθηνότερα όλα μαζί: <b>${bk.n} ${eur(t[bk.k].sum)}</b>`;
+    $('sumsub').textContent = split < t[bk.k].sum - .005 ? `Αν τα μοιράσεις σε περισσότερα καταστήματα: ${eur(split)}.` : '';
+  } else {
+    const none = allItems().filter(i => S.list[i.id] > 0 && !winner(i)).length;
+    $('sumbig').innerHTML = `Μοιρασμένα στα φθηνότερα: <b>${eur(split)}</b>`;
+    $('sumsub').textContent = 'Κανένα κατάστημα δεν έχει τιμή για όλα.' + (none ? ` Για ${count(none)} δεν υπάρχει τιμή πουθενά.` : '');
+  }
   $('bars').innerHTML = ST.map(s => { const x = t[s.k], has = x.sum > 0;
-    return `<div class="bar${s.k === bk ? ' best' : ''}"><span><span class="dot" style="background:${s.c}"></span>${s.n}</span><div class="t"><div class="f" style="width:${has ? (x.sum / max * 100).toFixed(1) : 0}%;background:${s.c};opacity:${x.miss ? .35 : 1}"></div></div><b>${has ? eur(x.sum) : '—'}</b></div>`; }).join('');
-  const miss = ST.filter(s => t[s.k].miss).map(s => `${s.n}: λείπουν ${t[s.k].miss}`);
-  $('sumnote').textContent = (bk ? `Φθηνότερο για όλη τη λίστα: ${ST.find(s => s.k === bk).n}. ` : 'Κανένα κατάστημα δεν έχει όλα τα προϊόντα. ')
-    + `Μοιρασμένα: ${eur(split)}. ` + (miss.length ? miss.join(' · ') + ' (αχνή μπάρα = σύνολο μόνο για όσα έχει).' : '');
-  totals.by = by;
+    return `<div class="bar${s === bk ? ' best' : ''}"><span><span class="dot" style="background:${s.c}"></span>${s.n}</span><div class="t"><div class="f" style="width:${has ? (x.sum / max * 100).toFixed(1) : 0}%;background:${s.c};opacity:${x.miss ? .35 : 1}"></div></div><b>${has ? eur(x.sum) : '—'}${x.miss ? `<small>λείπουν ${x.miss}</small>` : ''}</b></div>`; }).join('');
+  $('sumnote').textContent = ST.some(s => t[s.k].miss) ? 'Όπου λείπουν προϊόντα, το σύνολο είναι μόνο για όσα έχει.' : '';
+  $('plan').innerHTML = `<h3>Πού είναι φθηνότερο το καθένα</h3><ul>${ST.filter(s => by[s.k]).map(s => `<li><b>${s.n}</b>: ${by[s.k].map(esc).join(', ')}</li>`).join('')}</ul>`;
 }
 
 // ---------- κάρτα προϊόντος ----------
@@ -167,10 +175,17 @@ const promoTag = b => b.promo ? ` <span class="pr">${b.promo.pct ? '−' + b.pro
 const plusLine = (b, u) => b.plus ? `<br><span class="lp">Lidl Plus: ${eur(b.plus.price)}${b.plus.cmp ? ' (' + eur(b.plus.cmp) + u.slice(1) + ')' : ''}${b.plus.limit ? ' · ' + esc(b.plus.limit.toLowerCase()) : ''}${b.plus.until ? ' · έως ' + esc(b.plus.until) : ''}</span>` : '';
 function card(it) {
   const q = S.list[it.id] || 0, inList = view === 'list', stores = inList ? shopStores() : ST.map(s => s.k);
-  const w = winner(it, stores), u = PER[it.per] || '€', done = inList && S.cart[it.id];
+  const w = winner(it, stores), u = PER[it.per] || '€', done = inList && S.cart[it.id], open = openCard === it.id || openAlert === it.id;
+  const ws = w && ST.find(s => s.k === w.s);
+  const head = `<button class="n" data-open="${esc(it.id)}" aria-expanded="${open}"><span>${!inList && S.fav.includes(it.id) ? '<span class="st">★</span> ' : ''}${esc(it.name)}</span>
+    <small>${w ? `<span class="dot" style="background:${ws.c}"></span>${ws.n} <span class="nw"><b>${eur(w.cmp)}</b>${u.slice(1)}</span>${w.o.promo ? ` <span class="pr">${w.o.promo.pct ? '−' + w.o.promo.pct + '%' : 'Προσφορά'}</span>` : ''}` : 'Δεν βρέθηκε τιμή'}</small></button>`;
+  const top = `<div class="hd">${inList ? `<button class="chk" data-cart="${esc(it.id)}" aria-pressed="${!!done}" aria-label="Στο καλάθι: ${esc(it.name)}">✓</button>` : ''}${head}
+    <div class="qty">${q ? `<button data-d="-1" data-id="${esc(it.id)}" aria-label="Λιγότερο">−</button><span>${String(q).replace('.', ',')}<small>${q === 1 && QTY1[it.per] || QTY[it.per]}</small></span>` : ''}<button data-d="1" data-id="${esc(it.id)}" class="${q ? '' : 'add'}" aria-label="Πρόσθεσε στη λίστα">+</button></div></div>`;
+  const cls = `it${q && !inList ? ' on' : ''}${done ? ' done' : ''}`;
+  if (!open) return `<article class="${cls}">${top}</article>`;
   const rows = ST.filter(s => stores.includes(s.k)).map(s => {
     const win = w && w.s === s.k ? ' win' : '';
-    if (s.k === 'sk' && !(it.offers && it.offers.sk && it.offers.sk.length)) return `<div class="o${win}"><span class="s" style="color:${s.c}">${s.n}</span><span class="p">Τιμή από ράφι/φυλλάδιο (${u})</span><span class="v"><input inputmode="decimal" data-sk="${esc(it.id)}" value="${esc(S.sk[it.id] ?? '')}" aria-label="Τιμή Σκλαβενίτη"></span></div>`;
+    if (s.k === 'sk' && !(it.offers && it.offers.sk && it.offers.sk.length)) return `<div class="o${win}"><span class="s" style="color:${s.c}">${s.n}</span><span class="p">Γράψε την τιμή (${u})</span><span class="v"><input inputmode="decimal" data-sk="${esc(it.id)}" value="${esc(S.sk[it.id] ?? '')}" aria-label="Τιμή Σκλαβενίτη"></span></div>`;
     const b = best(it, s.k), sn = soonLine(it, s.k, u);
     if (!b) return `<div class="o"><span class="s" style="color:${s.c}">${s.n}</span><span class="p no">Δεν βρέθηκε online${sn}</span><span class="v no">—</span></div>`;
     return `<div class="o${win}"><span class="s" style="color:${s.c}">${s.n}</span><span class="p"><a href="${esc(b.url)}" target="_blank" rel="noopener">${esc(b.name)}</a> · ${eur(b.price)}${promoTag(b)}${b.stale ? ' · παλιά τιμή' : ''}${plusLine(b, u)}${sn}</span><span class="v">${eur(b.cmp)}</span></div>`;
@@ -183,11 +198,8 @@ function card(it) {
     : tg ? `<div class="al">🔔 Ειδοποίηση κάτω από ${esc(String(tg).replace('.', ','))} ${u}${w && w.cmp <= num(tg) ? ' · <b class="down">Τώρα είναι ' + eur(w.cmp) + '!</b>' : ''}</div>` : '';
   const alts = ONLINE.concat('sk').filter(s => it.offers && it.offers[s] && it.offers[s].length > 1).map(s => `<li><b>${ST.find(x => x.k === s).n}</b>: ${it.offers[s].slice(1).map(o => `${esc(o.name)} (${eur(o.cmp)})`).join('; ')}</li>`).join('');
   const isCustom = it.id.startsWith('c_');
-  return `<article class="it${q ? ' on' : ''}${done ? ' done' : ''}"><div class="hd">
-    ${inList ? `<button class="chk" data-cart="${esc(it.id)}" aria-pressed="${!!done}" aria-label="Στο καλάθι">✓</button>` : `<button class="ic" data-fav="${esc(it.id)}" aria-pressed="${S.fav.includes(it.id)}" aria-label="Συχνό προϊόν">${S.fav.includes(it.id) ? '★' : '☆'}</button>`}
-    <div class="n">${esc(it.name)}<small>${u}${q ? ` · ${q} ${QU[it.per]}` : ''}</small></div>
-    <button class="ic" data-alert="${esc(it.id)}" aria-label="Ειδοποίηση τιμής">${tg ? '🔔' : '🔕'}</button>
-    <div class="qty">${q ? `<button data-d="-1" data-id="${esc(it.id)}" aria-label="Λιγότερο">−</button><span>${q}</span>` : ''}<button data-d="1" data-id="${esc(it.id)}" aria-label="Πρόσθεσε">+</button></div></div>
+  return `<article class="${cls}">${top}
+    <div class="acts"><button class="btn" data-fav="${esc(it.id)}" aria-pressed="${S.fav.includes(it.id)}">${S.fav.includes(it.id) ? '★ Στα συχνά' : '☆ Βάλ’ το στα συχνά'}</button><button class="btn" data-alert="${esc(it.id)}">🔔 Ειδοποίηση τιμής</button></div>
     ${trend}${rows}${alert}
     <details class="more"><summary>Ιστορικό${alts ? ' και άλλες επιλογές' : ''}</summary>${isCustom ? '<p class="note">Για δικά σου προϊόντα δεν κρατιέται ιστορικό.</p>' : spark(bestSeries(it.id))}${alts ? `<ul>${alts}</ul>` : ''}${isCustom ? `<p><button class="btn" data-cdel="${esc(it.id)}">Διαγραφή προϊόντος</button></p>` : ''}</details></article>`;
 }
@@ -196,14 +208,16 @@ function card(it) {
 const favFirst = items => [...items].sort((a, b) => S.fav.includes(b.id) - S.fav.includes(a.id));
 const count = n => n + (n === 1 ? ' προϊόν' : ' προϊόντα');
 const tile = (x, attrs) => `<button class="tile" ${attrs}><span class="em" aria-hidden="true">${x.i}</span><b>${esc(x.n)}</b><small>${count(x.items.length)}</small></button>`;
-const crumb = (title, up) => `<div class="crumb"><button class="btn" id="up" aria-label="Πίσω: ${esc(up)}">‹ ${esc(up)}</button><h2>${esc(title)}</h2></div>`;
+const crumb = (title, up) => `<div class="crumb"><button class="btn" id="up" aria-label="Πίσω: ${esc(up)}">‹</button><h2>${esc(title)}</h2></div>`;
 // αρχική (πλακίδια) > κατηγορία > υποκατηγορία
 function browse() {
   const cats = catalog(), m = cats.find(x => x.n === nav.main), s = m && m.subs.find(x => x.n === nav.sub);
   if (!m) {
     const fav = allItems().filter(i => S.fav.includes(i.id));
-    return `<h2>Κατηγορίες</h2><div class="tiles">${cats.map(x => tile(x, `data-main="${esc(x.n)}"`)).join('')}</div>`
-      + (fav.length ? '<h2>★ Συχνά</h2>' + fav.map(card).join('') : '');
+    return `<div class="tiles">${cats.map(x => tile(x, `data-main="${esc(x.n)}"`)).join('')}</div>`
+      + '<button class="btn wide" id="newitem">+ Νέο προϊόν</button>'
+      + (fav.length ? '<div class="h2row"><h2>★ Συχνά</h2><button class="btn" id="favadd">Όλα στη λίστα</button></div>' + fav.map(card).join('')
+        : '<p class="note">Πάτα ένα προϊόν και μετά «Βάλ’ το στα συχνά», για να το βρίσκεις εδώ.</p>');
   }
   if (s) return crumb(s.n, m.n)
     + `<div class="chips" role="group" aria-label="Υποκατηγορίες">${m.subs.map(x => `<button data-sub="${esc(x.n)}" aria-pressed="${x === s}">${x.i} ${esc(x.n)}</button>`).join('')}</div>`
@@ -217,16 +231,22 @@ const navState = (d, y = 0) => ({view, main: nav.main, sub: nav.sub, d, y});
 const depth = () => (history.state && history.state.d) || 0;
 function go(main, sub, replace) {
   if (!replace) history.replaceState(navState(depth(), scrollY), '');
-  nav = {main, sub}; openAlert = null;
+  nav = {main, sub}; openAlert = openCard = null;
   if (replace) history.replaceState(navState(depth()), ''); else history.pushState(navState(depth() + 1), '');
   render(); scrollTo(0, 0);
   const on = document.querySelector('#out .chips [aria-pressed=true]'); if (on) on.scrollIntoView({block: 'nearest', inline: 'center'});
+}
+// Η φόρμα «Νέο προϊόν» ανοίγει πάνω από τα προϊόντα, ώστε το «πίσω» να γυρίζει εκεί.
+function openMine() {
+  history.replaceState(navState(depth(), scrollY), '');
+  view = 'mine'; query = ''; live = null; openAlert = openCard = null;
+  history.pushState(navState(depth() + 1), ''); render(); scrollTo(0, 0);
 }
 window.addEventListener('popstate', e => {
   if (camOn) closeCamera();
   const st = e.state || {};
   view = st.view || 'all'; nav = {main: st.main || null, sub: st.sub || null};
-  query = ''; live = null; openAlert = null;
+  query = ''; live = null; openAlert = openCard = null;
   if (data) { render(); scrollTo(0, st.y || 0); }
 });
 
@@ -237,29 +257,27 @@ function group(items) {
 }
 
 function render() {
-  for (const b of document.querySelectorAll('.tabs button')) b.setAttribute('aria-selected', b.dataset.v === view);
-  const qn = norm(query.trim()), home = !qn && !nav.main;
+  for (const b of document.querySelectorAll('.tabs button')) { if (b.dataset.v === (view === 'mine' ? 'all' : view)) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }
+  const qn = norm(query.trim());
   const tools = $('tools'), out = $('out');
   renderAlerts();
   if (view === 'all') {
-    tools.innerHTML = `<input class="search" id="q" type="search" placeholder="Αναζήτηση προϊόντος…" value="${esc(query)}" aria-label="Αναζήτηση">
-      ${!home ? '' : S.fav.length ? '<div class="row"><button class="btn" id="favadd">Βάλε τα ★ στη λίστα</button></div>' : '<p class="note">Πάτα το ☆ σε όσα ψωνίζεις συχνά για να βγαίνουν στην αρχική.</p>'}`;
+    tools.innerHTML = `<input class="search" id="q" type="search" placeholder="Αναζήτηση προϊόντος…" value="${esc(query)}" aria-label="Αναζήτηση">`;
     const items = allItems().filter(i => matches(i, qn)), qt = query.trim();
     // το κουμπί/αποτελέσματα των καταστημάτων πάνω από τη λίστα, για να φαίνονται χωρίς κύλιση
     if (!qn) out.innerHTML = browse();
     else out.innerHTML = (live && live.q === qt ? liveView() : qt.length >= 3 ? `<div class="row"><button class="btn pri" id="livego">Ψάξε «${esc(qt)}» σε όλα τα καταστήματα</button></div>` : '')
-      + (items.length ? (live && live.q === qt ? '<h2>Στα βασικά προϊόντα</h2>' : '') + group(items) : live ? '' : '<p class="empty">Δεν βρέθηκε προϊόν.</p>');
+      + (items.length ? (live && live.q === qt ? '<h2>Στα βασικά προϊόντα</h2>' : '') + group(items) : live ? '' : '<p class="empty">Δεν βρέθηκε προϊόν.</p>')
+      + '<button class="btn wide" id="newitem">+ Νέο προϊόν</button>';
   } else if (view === 'list') {
     const items = allItems().filter(i => S.list[i.id] > 0);
-    tools.innerHTML = `<div class="chips" role="group" aria-label="Ψωνίζω στο">${[{k:'all',n:'Όλα'}].concat(ST).map(s => `<button data-shop="${s.k}" aria-pressed="${S.shop === s.k}">${s.n}</button>`).join('')}</div>`
-      + (items.length ? `<p class="note">Πάτα ✓ όταν μπαίνει στο καλάθι. ${items.filter(i => S.cart[i.id]).length} από ${items.length}.</p>` : '');
-    if (!items.length) { out.innerHTML = '<p class="empty">Η λίστα είναι άδεια. Πρόσθεσε με το + από «Προϊόντα».</p>'; }
+    tools.innerHTML = !items.length ? '' : `<h2>Πού ψωνίζεις;</h2><div class="chips" role="group" aria-label="Πού ψωνίζεις">${[{k:'all',n:'Παντού'}].concat(ST).map(s => `<button data-shop="${s.k}" aria-pressed="${S.shop === s.k}">${s.n}</button>`).join('')}</div>`
+      + `<p class="note">Πάτα ✓ όταν το βάζεις στο καλάθι: ${items.filter(i => S.cart[i.id]).length} από ${items.length}.</p>`;
+    if (!items.length) { out.innerHTML = '<div class="empty"><p>Η λίστα είναι άδεια. Πάτα + σε ένα προϊόν για να μπει εδώ.</p><button class="btn pri" data-v="all">Διάλεξε προϊόντα</button></div>'; }
     else {
       const todo = items.filter(i => !S.cart[i.id]), done = items.filter(i => S.cart[i.id]);
-      let plan = '';
-      if (S.shop === 'all' && totals.by) plan = `<div class="box"><h3>Πού να πάρεις τι</h3><ul>${ST.filter(s => totals.by[s.k]).map(s => `<li><b>${s.n}</b>: ${totals.by[s.k].map(esc).join(', ')}</li>`).join('')}</ul></div>`;
-      out.innerHTML = plan + todo.map(card).join('') + (done.length ? '<h2>Στο καλάθι</h2>' + done.map(card).join('') : '')
-        + `<div class="row"><button class="btn" id="newshop">Νέα ψώνια (ξε-τσεκάρισμα)</button><button class="btn" id="clear">Άδειασε τη λίστα</button></div>`;
+      out.innerHTML = todo.map(card).join('') + (done.length ? '<h2>Στο καλάθι</h2>' + done.map(card).join('') : '')
+        + `<div class="row"><button class="btn" id="newshop">Ξετσέκαρε όλα</button><button class="btn" id="clear">Άδειασε τη λίστα</button></div>`;
     }
   } else if (view === 'changes') {
     tools.innerHTML = ''; out.innerHTML = changesView();
@@ -327,11 +345,11 @@ function mineView() {
       return `<h3>${ST.find(x => x.k === s).n}</h3><div class="res">` + (r.length ? r.slice(0, 8).map((p, i) => `<label><input type="radio" name="pick-${s}" value="${i}" ${draft.pick[s] === i ? 'checked' : ''}><span>${esc(p.name)}<br><small>${eur(p.price)}${p.cmp ? ' · ' + eur(p.cmp) + PER[draft.per].slice(1) : ''}</small></span><span></span></label>`).join('') + `<label><input type="radio" name="pick-${s}" value="-1" ${draft.pick[s] == null ? 'checked' : ''}><span>Κανένα από αυτά</span><span></span></label>` : '<p class="note">Δεν βρέθηκε τίποτα.</p>') + '</div>'; }).join('')
       + `<button class="btn pri" id="csave">Αποθήκευση προϊόντος</button>`;
   } else if (draft && draft.error) res = `<p class="note">${esc(draft.error)}</p>`;
-  return `<div class="box form"><h3>Πρόσθεσε προϊόν</h3>
-    <label for="cname">Όνομα (όπως θες να φαίνεται)</label><input id="cname" value="${esc(draft ? draft.name : '')}" placeholder="π.χ. Γάλα ΝΟΥΝΟΥ Family 1lt">
-    <label for="cq">Τι να ψάξω στα sites (μάρκα, προϊόν, μέγεθος)</label><input id="cq" value="${esc(draft ? draft.q : '')}" placeholder="π.χ. νουνου family γάλα">
-    <label for="cper">Σύγκριση</label><select id="cper">${['kg','lt','τεμ'].map(p => `<option value="${p}" ${draft && draft.per === p ? 'selected' : ''}>${PER[p]}</option>`).join('')}</select>
-    <div class="row"><button class="btn pri" id="csearch">Αναζήτηση</button></div>${res}</div>
+  return crumb('Νέο προϊόν', 'Προϊόντα') + `<div class="box form">
+    <label for="cname">Ποιο προϊόν;</label><input id="cname" value="${esc(draft ? draft.name : '')}" placeholder="π.χ. Γάλα ΝΟΥΝΟΥ Family 1lt">
+    <details class="alt"${draft && draft.q && draft.q !== draft.name ? ' open' : ''}><summary>Ψάξε με άλλα λόγια</summary><label for="cq">Τι να ψάξω στα καταστήματα</label><input id="cq" value="${esc(draft ? draft.q : '')}" placeholder="π.χ. νουνου family γάλα"></details>
+    <label for="cper">Σύγκρινε τιμή ανά</label><select id="cper">${['kg','lt','τεμ'].map(p => `<option value="${p}" ${draft && draft.per === p ? 'selected' : ''}>${{kg:'κιλό', lt:'λίτρο', 'τεμ':'τεμάχιο'}[p]}</option>`).join('')}</select>
+    <div class="row"><button class="btn pri" id="csearch">Ψάξε στα καταστήματα</button></div>${res}</div>
     <h2>Τα προϊόντα μου</h2>${list}`;
 }
 
@@ -539,13 +557,15 @@ document.addEventListener('click', async e => {
   if (d.main) { go(d.main, null); return; }
   if (d.sub) { go(nav.main, d.sub, !!nav.sub); return; }
   if (b.id === 'up') { history.back(); return; }
-  if (d.v) { view = d.v; nav = {main: null, sub: null}; query = ''; live = null; openAlert = null; history.replaceState(navState(depth()), ''); render(); scrollTo(0, 0); return; }
+  if (d.v) { view = d.v; nav = {main: null, sub: null}; query = ''; live = null; openAlert = openCard = null; history.replaceState(navState(depth()), ''); render(); scrollTo(0, 0); return; }
+  if (d.open) { const was = openCard === d.open || openAlert === d.open; openAlert = null; openCard = was ? null : d.open; render(); return; }
+  if (b.id === 'newitem') { const q = query.trim(); if (q) draft = {name: q, q, per: guessPer(q), pick: {}}; openMine(); return; }
   if (d.fav) { S.fav = S.fav.includes(d.fav) ? S.fav.filter(x => x !== d.fav) : [...S.fav, d.fav]; persist(); render(); return; }
   if (d.id) { const it = itemById(d.id), st = STEP[it.per] || 1; const v = +((S.list[d.id] || 0) + st * +d.d).toFixed(2);
     if (v <= 0) { delete S.list[d.id]; delete S.cart[d.id]; } else S.list[d.id] = v; persist(); render(); return; }
   if (d.cart) { S.cart[d.cart] = !S.cart[d.cart]; if (!S.cart[d.cart]) delete S.cart[d.cart]; persist(); render(); return; }
   if (d.shop) { S.shop = d.shop; persist(); render(); return; }
-  if (d.alert) { openAlert = openAlert === d.alert ? null : d.alert; render(); const i = $('tgt'); if (i) i.focus(); return; }
+  if (d.alert) { openCard = d.alert; openAlert = openAlert === d.alert ? null : d.alert; render(); const i = $('tgt'); if (i) i.focus(); return; }
   if (d.tsave) { const v = num($('tgt').value); if (v > 0) { S.targets[d.tsave] = v; persist(); openAlert = null; render(); await syncRunner(true); toast(d.tsave.startsWith('c_') ? 'Αποθηκεύτηκε. Για δικά σου προϊόντα ο έλεγχος γίνεται όταν ανοίγεις το app.' : 'Θα σε ειδοποιήσω όταν πέσει η τιμή.'); } return; }
   if (d.tdel) { delete S.targets[d.tdel]; persist(); openAlert = null; render(); syncRunner(); return; }
   if (d.cdel) { S.custom = S.custom.filter(c => c.id !== d.cdel); delete S.list[d.cdel]; delete S.targets[d.cdel]; S.fav = S.fav.filter(x => x !== d.cdel); persist(); render(); return; }
@@ -584,7 +604,7 @@ document.addEventListener('click', async e => {
     for (const k of ONLINE) results[k] = (live.out[k] || []).map(x => withCmp(x, per)).slice(0, 8).sort((a, b) => (a.cmp == null) - (b.cmp == null) || (a.cmp ?? a.price) - (b.cmp ?? b.price));
     pick[s] = results[s].findIndex(x => x.url === p.url && x.name === p.name);
     draft = {name: p.name, q: live.q, per, loading: false, results, pick};
-    view = 'mine'; query = ''; live = null; history.replaceState(navState(depth()), ''); render(); scrollTo(0, 0);
+    openMine();
     toast('Διάλεξε το ίδιο προϊόν και στα άλλα καταστήματα, αν το έχουν, και πάτα «Αποθήκευση».'); return;
   }
   if (b.id === 'csave') {
@@ -620,13 +640,21 @@ async function start(quiet) {
     [data, hist, sk] = await Promise.all([getJSON('prices.json'), getJSON('history.json').catch(() => null), getJSON('sk.json').catch(() => null)]);
     // Τιμές Σκλαβενίτη: έρχονται χωριστά (τις ανεβάζει ο υπολογιστής κάθε πρωί)
     if (sk && sk.items) for (const it of data.items) if (sk.items[it.id]) it.offers.sk = sk.items[it.id];
-    $('upd').textContent = `Τιμές ${data.updated} · ΑΒ, My Market, Lidl, Μασούτης online · Σκλαβενίτης ${sk && sk.updated ? sk.updated : 'χειροκίνητα'}`;
-    if (!quiet) render(); else if (!draft && !openAlert && !scan) render();
+    const day = s => { const m = String(s || '').match(/^\d{4}-(\d\d)-(\d\d)/); return m ? +m[2] + '/' + +m[1] : ''; }, dp = day(data.updated), ds = day(sk && sk.updated);
+    $('upd').textContent = `Τιμές ${dp || data.updated}` + (ds === dp ? '' : ds ? `\nΣκλαβενίτης ${ds}` : '');
+    if (!quiet) render(); else if (!draft && !openAlert && !openCard && !scan) render();
   } catch(e) {
     $('out').innerHTML = '<p class="empty">Δεν φόρτωσαν οι τιμές. Έλεγξε τη σύνδεση και ξανάνοιξε το app.</p>';
   }
   refreshCustom();
 }
+// Με ανοιχτό πληκτρολόγιο κρύβεται το κάτω μενού, για να μη σκεπάζει τη φόρμα.
+let fullW = innerWidth, fullH = innerHeight;
+window.addEventListener('resize', () => {
+  if (innerWidth !== fullW) { fullW = innerWidth; fullH = innerHeight; }
+  fullH = Math.max(fullH, innerHeight);
+  document.body.classList.toggle('kb', innerHeight < fullH - 150);
+});
 history.scrollRestoration = 'manual';
 history.replaceState(navState(0), '');
 start(); syncRunner(false);
