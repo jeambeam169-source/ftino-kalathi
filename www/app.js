@@ -370,14 +370,19 @@ const SEARCH = {
     return (j.data.productSearch.products || []).filter(p => p.price && p.price.value).map(p => ({name: [p.manufacturerName, p.name].filter(Boolean).join(' '), brand: p.manufacturerName || '', price: p.price.value, unit: unitLabel(p.price.supplementaryPriceLabel1), url: 'https://www.ab.gr' + (p.url || '')}));
   },
   async mymarket(q) {
-    const t = await (await fetch('https://www.mymarket.gr/search?query=' + encodeURIComponent(q))).text();
+    const html = await (await fetch('https://www.mymarket.gr/search?query=' + encodeURIComponent(q))).text();
+    // παράθυρα προσφορών μέσα στις κάρτες έχουν τιμές άλλων προϊόντων (και παράθυρα μέσα σε παράθυρα): έξω όλα
+    let dep = 0;
+    const t = html.split(/(<dialog\b|<\/dialog>)/).filter(x => { if (x === '<dialog') { dep++; return false; } if (x === '</dialog>') { dep = Math.max(0, dep - 1); return false; } return !dep; }).join('');
     const found = new Map(), ta = document.createElement('textarea');
     const un = s => { ta.innerHTML = s; return ta.value; };
-    for (const part of t.split('data-google-analytics-item-param="').slice(1)) {
+    const parts = t.split('data-google-analytics-item-param="');
+    for (let k = 1; k < parts.length; k++) {
+      const part = parts[k];
       let d; try { d = JSON.parse(un(part.split('"', 1)[0])); } catch(e) { continue; }
       const r = found.get(d.id) || {name: un(d.name), price: null, unit: null, url: ''};
       const w = part.match(/price-whole">\s*([\d.]+)\s*</), f = part.match(/price-fraction">\s*(\d+)\s*</);
-      const m = part.match(/measure-label-wrapper">\s*<span[^>]*>([^<]+)<\/span>/), u = part.match(/<a href="(https:\/\/www\.mymarket\.gr\/[^"]+)"/);
+      const m = part.match(/measure-label-wrapper">\s*<span[^>]*>([^<]+)<\/span>/), u = parts[k - 1].match(/<a href="(https:\/\/www\.mymarket\.gr\/[^"]+)"[^<]*$/);   // το link είναι στο ίδιο <a>, πριν από το param
       if (w && r.price == null) r.price = parseFloat(w[1].replace(/\./g, '') + '.' + (f ? f[1] : '0'));
       if (m && r.unit == null) r.unit = unitLabel(m[1]);
       if (u && !r.url) r.url = u[1];

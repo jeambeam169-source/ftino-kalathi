@@ -85,8 +85,20 @@ def ab(q):
 # ---------- My Market ----------
 def mymarket(q):
     t = get("https://www.mymarket.gr/search?query=" + urllib.parse.quote(q))
+    # παράθυρα προσφορών (π.χ. «Γιορτινά Combos») μπαίνουν μέσα στην κάρτα ενός προϊόντος, με τιμές άλλων προϊόντων
+    # (έχουν κι άλλα παράθυρα μέσα τους, γι' αυτό μετράμε το βάθος)
+    depth, keep = 0, []
+    for x in re.split(r"(<dialog\b|</dialog>)", t):
+        if x == "<dialog":
+            depth += 1
+        elif x == "</dialog>":
+            depth = max(0, depth - 1)
+        elif not depth:
+            keep.append(x)
+    t = "".join(keep)
     found = {}
-    for part in t.split('data-google-analytics-item-param="')[1:]:
+    parts = t.split('data-google-analytics-item-param="')
+    for prev, part in zip(parts, parts[1:]):
         try:
             d = json.loads(html.unescape(part.split('"', 1)[0]))
         except Exception:
@@ -99,7 +111,8 @@ def mymarket(q):
             if norm(html.unescape(lab)).strip() in ("τιμη κιλου", "τιμη λιτρου"):
                 m = re.match(r"(.*)", val)
                 break
-        u = re.search(r'<a href="(https://www\.mymarket\.gr/[^"]+)"', part)
+        # το link του προϊόντος είναι στο ίδιο <a>, πριν από το param (μετά μπορεί να ακολουθεί άλλο προϊόν)
+        u = re.search(r'<a href="(https://www\.mymarket\.gr/[^"]+)"[^<]*$', prev)
         r = found.setdefault(d["id"], {"name": html.unescape(d["name"]), "price": None, "unit": None, "url": ""})
         if w and r["price"] is None:
             r["price"] = float(w.group(1).replace(".", "") + "." + (f.group(1) if f else "0"))
@@ -108,8 +121,10 @@ def mymarket(q):
         if u and not r["url"]:
             r["url"] = u.group(1)
     out = []
+    urls = [r["url"] for r in found.values()]
     for r in found.values():
-        if r["price"] is None:
+        # ίδιο link σε διαφορετικά προϊόντα: η τιμή ανήκει σε άλλο, καλύτερα καμία τιμή παρά λάθος
+        if r["price"] is None or (r["url"] and urls.count(r["url"]) > 1):
             continue
         if "τιμη κιλου" in norm(r["name"]):
             r["unit"] = r["price"]
